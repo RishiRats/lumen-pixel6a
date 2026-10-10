@@ -78,8 +78,24 @@ History:
   `PPP`, `/dev/ppp`). **304 modules:** the 6 made built-in, plus `l2tp_ppp`, `ppp_mppe`, `pptp`
   (VPN add-ons that depend on the now-built-in PPP/L2TP core) don't load. Everything else does:
   Wi-Fi (6 networks), BT, 36/36 sensors, 0 HAL crashes. Stock booted normally afterwards.
-  Open: the VPN add-ons (make them built-in too, or keep PPP modular), and `uname` shows
-  `-maybe-dirty` (cosmetic, scmversion).
+  `uname` shows `-maybe-dirty` (cosmetic, scmversion).
+
+## VPN and mobile data (checked 2026-10-10)
+- **Built in and working:** WireGuard (`WIREGUARD=y`), OpenVPN (`TUN=y`), IPsec/IKEv2
+  (`XFRM_USER`, `INET[6]_ESP`, `XFRM_INTERFACE`, `NET_KEY`), L2TP core, PPP, PPPoE, policy
+  routing (`IP_ADVANCED_ROUTER`, `FIB_RULES`) for per-app/kill-switch VPN routing.
+- **`pptp`, `ppp_mppe`, `l2tp_ppp`:** Android's loader skips them (stock `modules.dep` lists
+  the now-built-in `ppp_generic` as a dependency). Making them built-in would also force
+  `libarc4` built-in, which stock `mac80211` loads as a module, so that's too risky. **Plan: the
+  Debian rootfs ships our own builds** (from `//aosp:kernel_aarch64`, same kernel, correct
+  deps: `pptp`/`l2tp_ppp` none, `ppp_mppe` → `libarc4`) in `/lib/modules/$(uname -r)/` with
+  `depmod`, loaded by Debian's modprobe. PPTP is cryptographically broken; L2TP needs IPsec.
+- **Mobile data:** the modem drivers load on our kernel (`cpif`, `shm_ipc`, `google_modemctl`,
+  `sbb_mux`, `exynos_dit`). The data path is the Android radio HAL in the Halium container plus
+  oFono on the Linux side (Stage 2, needs a SIM).
+- **Firewall gap:** `NF_TABLES` is **off** in GKI, but SECURITY.md plans nftables. iptables
+  (xtables) is available. `NF_TABLES` likely changes `struct net` (KMI-poison risk) → test it
+  alone, or use iptables-nft-less legacy iptables. Stage 3 decision.
 - Prior art compared: the maintainer's NetHunter kernel (same 6.1.145, on LineageOS 23.2) kept
   `MODULE_SIG_PROTECT=y` and flashed `boot` + `dtbo` + `vendor_dlkm` from one build. Our
   vendor_dlkm-only attempt (stock `dtbo`) hung, so if we ever ship our own modules, flash
