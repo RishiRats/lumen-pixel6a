@@ -35,6 +35,10 @@ fi
 root_disk=$(lsblk -no PKNAME "$(findmnt -no SOURCE / | sed 's/\[.*//')" 2>/dev/null || true)
 [[ "/dev/$root_disk" != "$dev" ]] || die "$dev holds the running system; refusing"
 
+# The disk's USB device (e.g. "3-2"), for the port-speed note and disconnect check.
+disk=$(basename "$dev")
+usbdev=$(readlink -f "/sys/block/$disk" | grep -oE '/[0-9]+-[0-9.]+/' | head -n1 | tr -d /)
+
 size=$(lsblk -dno SIZE "$dev")
 echo "Erasing $dev ($model, $size)..."
 started=$(date '+%Y-%m-%d %H:%M:%S')
@@ -84,8 +88,6 @@ if [[ "$speed" == "480" ]]; then
 fi
 
 # Only this disk's own USB device counts (a phone replugged meanwhile must not).
-disk=$(basename "$dev")
-usbdev=$(readlink -f "/sys/block/$disk" | grep -oE '/[0-9]+-[0-9.]+/' | head -n1 | tr -d /)
 if journalctl -k --since "$started" --no-pager \
         | grep -qE "usb ${usbdev:-none}: USB disconnect|I/O error, dev $disk|device offline error, dev $disk"; then
     echo "WARNING: the disk disconnected or errored during setup. Power/cable problem:"
