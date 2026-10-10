@@ -32,6 +32,8 @@ Party, caused all three resets on 2026-10-10.** Before booting any kernel:
 
     scripts/kernel-bootimg.sh out/bluejay/dist/boot.img ~/lumen-work/factory/stock-img/boot.img boot-safe.img
 
+Verified 2026-10-10: stamped kernel booted (313/313 modules), then stock booted normally after it.
+
 ## Test-boot procedure (learned the hard way, 2026-10-10)
 
 A test kernel that breaks a service makes Android crash-loop it. Android's **Rescue Party**
