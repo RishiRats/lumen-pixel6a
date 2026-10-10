@@ -77,13 +77,11 @@ for x in $(cat /proc/cmdline); do
 	case $x in
 	lumen.reboot_after=*)
 		echo 1 > /proc/sys/kernel/sysrq
-		# Open the trigger files now: after switch_root /proc is moved into
-		# the new root, but already-open descriptors keep working, so this
-		# timer also covers hangs in Debian/systemd.
-		( exec 3>/proc/sys/kernel/panic 4>/proc/sysrq-trigger 5>/dev/kmsg
-		  sleep "${x#*=}"
-		  echo "initrd: lumen: reboot_after expired, forcing panic" >&5
-		  echo 5 >&3; echo c >&4 ) &
+		# Plain path writes. (Opening these files early so the timer would
+		# survive switch_root broke USB gadget setup on the 6a: 2026-10-10.)
+		( sleep "${x#*=}"
+		  echo "initrd: lumen: reboot_after expired, forcing panic" > /dev/kmsg
+		  echo 5 > /proc/sys/kernel/panic; echo c > /proc/sysrq-trigger ) &
 		echo "initrd: lumen: warm reboot scheduled in ${x#*=}s" > /dev/kmsg
 		;;
 	esac
