@@ -47,6 +47,7 @@ A **lightweight, security-focused Linux phone OS for the Google Pixel 6a** (code
 3. **Never touch `persist`, `efs`, `modem`, or other device-unique partitions** except to back them up. Losing these can lose IMEI / radio calibration permanently.
 4. Before the first flash of any new stage, confirm a backup of device-unique partitions exists (see `docs/ROADMAP.md`, Stage 1).
 5. Prefer `fastboot boot <image>` (temporary boot) over flashing when testing kernels/boot images.
+6. **Never flash an older bootloader.** The 6a's bootloader has an anti-rollback counter (raised by the Android 13 update); flashing a bootloader below it can hard-brick the device. Only flash vendor/bootloader images at or above the device's current version.
 
 ### Engineering rules
 - **Reuse first.** Before writing a component, check whether Halium, Droidian, postmarketOS, Phosh, GNOME, KDE, or Debian already provide it. Explain why if you choose to write something new.
@@ -107,11 +108,11 @@ Create directories as stages need them — don't scaffold empty trees up front.
 
 ## 7. Open questions to verify before Stage 1
 
-Mark findings in `docs/DECISIONS.md`.
-- [ ] Pixel 6a end of Google security-update support (believed ~mid-2027 — **verify**). This bounds kernel patching.
-- [ ] Which Halium version matches the 6a's current vendor image, and whether Droidian tooling supports it.
-- [ ] Any existing Halium/Droidian/Ubuntu Touch work for Tensor (`gs101`) devices to build on.
-- [ ] Whether custom AVB keys can verify a non-Android boot image on the 6a.
-- [ ] Whether the NFC HAL works through Halium (needed only for the stretch NFC toolkit).
-- [ ] Shell compositor base: Qt Wayland Compositor vs Mir (Lomiri's approach). Decide with a nested prototype spike on the laptop (see ROADMAP Stage 0).
-- [ ] Whether the Halium/libhybris GPU stack works with the chosen compositor (Qt/Mir EGL on libhybris).
+Findings are recorded in `docs/DECISIONS.md` 010.
+- [x] Pixel 6a end of Google security-update support → **July 2027** (Google's support table).
+- [ ] Which Halium version matches the 6a's current vendor image → Halium branches go up to `halium-16.0`, matching the 6a's Android 16 vendor. **Still open:** whether Droidian tooling supports Halium 13+ (only Halium 12 support is confirmed).
+- [x] Existing Halium/Droidian/Ubuntu Touch work for Tensor (`gs101`) → **none found.** Lumen would be the first Halium port for a Tensor device.
+- [ ] Whether custom AVB keys can verify a non-Android boot image on the 6a → `avb_custom_key` is supported (other custom OSes relock with it). Signing a Halium/Debian image is untested; this stays a Stage 6 on-device experiment.
+- [ ] Whether the NFC HAL works through Halium → can only be tested on device (Stage 2+).
+- [ ] Shell compositor base: Qt Wayland Compositor vs Mir → decide with the nested spike on the laptop (ROADMAP Stage 0).
+- [x] Whether the Halium/libhybris GPU stack works with the compositor → **precedent exists for both:** Sailfish OS (Lipstick) and AsteroidOS run Qt Wayland compositors on libhybris via `qt5-qpa-hwcomposer-plugin`; Lomiri runs Mir on libhybris. Confirm on the 6a in Stage 5a.

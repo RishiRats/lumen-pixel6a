@@ -50,3 +50,13 @@ Append new entries at the bottom. Format: number, date, decision, why, alternati
 **Why:** Short and easy to say. It nods to Lumia without using any Microsoft mark, and "light" suits a lightweight OS.
 **Alternatives:** MetroOS (rejected: "Metro" is the name Microsoft dropped after a trademark dispute with Metro AG, and CLAUDE.md forbids it), TileOS, Pivot, Turnstile, Panorama.
 **To verify:** check for existing projects or trademarks named Lumen in software/OS before public launch, and pick a distinctive repo/domain name (e.g. `lumen-os`).
+
+### 010 — Stage 0 research findings (2026-10-10)
+Desk research only. Nothing has been tested on the device yet.
+- **Support window:** Google guarantees Pixel 6a security updates until **July 2027**. After that the vendor kernel stops getting upstream security patches (see SECURITY.md, accepted risks).
+- **Halium version:** the Halium manifest has `halium-13.0`, `halium-14.0` and `halium-16.0` branches. The 6a's vendor image is Android 16, so **target `halium-16.0`**. Treble lets a newer system image run on an older vendor image, but not the other way round.
+- **Droidian compatibility:** Droidian has confirmed Halium 12 support only. The project is still active (Droidian 101, with 102 in development). Halium 16 support in Droidian is **unconfirmed**: ask on the Droidian forum or Matrix before Stage 1. If unsupported, fall back to Droidian's rootfs tooling with our own Halium 16 adaptation.
+- **Prior Tensor work:** no Halium, Droidian or Ubuntu Touch port for gs101/gs201 exists. A UBports Pixel 6 port was attempted and never finished. **Consequence:** Stage 1 has no device tree to copy. Budget extra time, and keep build logs because they are useful for others (and for videos).
+- **Bootloader anti-rollback:** the Android 13 update raised the 6a's bootloader anti-rollback counter. Flashing an older bootloader can hard-brick the device. We pin to the current Android 16 vendor/bootloader rather than downgrading. Added as device-safety rule 6 in CLAUDE.md.
+- **Custom AVB key:** Pixels support `avb_custom_key`, and other custom OSes relock with it (the boot warning changes from orange to yellow). Relocking wipes data. Verifying a Halium/Debian image signed with our key is untested and stays a Stage 6 experiment.
+- **Compositor on libhybris:** Qt Wayland compositors run on libhybris in Sailfish OS (Lipstick) and AsteroidOS through `qt5-qpa-hwcomposer-plugin`. Mir runs on it in Lomiri. Both bases have precedent, so the choice comes down to the nested spike. Note that the precedents are Qt 5, while the spike uses Qt 6: check for a Qt 6 hwcomposer QPA plugin or port one.
