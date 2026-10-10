@@ -59,7 +59,26 @@ s = open(path).read()
 old = '\ttell_kmsg "Finished loading kernel modules"\n\tsleep 1\n'
 if s.count(old) != 1:
     sys.exit("patch anchor not found exactly once in scripts/halium")
-open(path, "w").write(s.replace(old, new + "\n"))
+s = s.replace(old, new + "\n")
+# Debug: 'lumen.reboot_after=<s>' warm-reboots (sysrq b) after <s> seconds,
+# whatever state boot is in. A warm reboot keeps pstore, so the next stock boot's
+# bugreport has this boot's kernel log in LAST KMSG. A long power-key reset
+# doesn't keep it.
+timer = '''\nmountroot() {
+	for x in $(cat /proc/cmdline); do
+		case $x in
+		lumen.reboot_after=*)
+			echo 1 > /proc/sys/kernel/sysrq
+			( sleep ${x#*=}; echo "initrd: lumen: reboot_after expired, warm reboot" > /dev/kmsg; echo b > /proc/sysrq-trigger ) &
+			tell_kmsg "lumen: warm reboot scheduled in ${x#*=}s"
+			;;
+		esac
+	done
+'''
+anchor = '\nmountroot() {\n'
+if s.count(anchor) != 1:
+    sys.exit("mountroot anchor not found exactly once in scripts/halium")
+open(path, "w").write(s.replace(anchor, timer))
 PY
 sh -n "$work/ovl/scripts/halium" || die "patched scripts/halium has a syntax error"
 
