@@ -57,7 +57,9 @@
 Inspired by the Windows Phone / Lumia design language. Use the language, not Microsoft's assets (see CLAUDE.md rules).
 
 - **Start screen:** vertically scrolling grid of square/rectangular tiles in three sizes (small 1×1, medium 2×2, wide 4×2). Tiles are pinnable, resizable, reorderable. Flat accent colours; optional wallpaper showing through tiles.
-- **App list:** swipe left from start → alphabetical list with letter-jump grid.
+- **App list:** swipe left from start → alphabetical list with letter-jump grid; long-press to pin. Built from installed `.desktop` files.
+- **Tile icons:** the app's freedesktop `-symbolic` icon painted white on the accent colour; full-colour icon as fallback.
+- **Navigation:** Android-style gestures, no on-screen buttons: swipe up = home, swipe up and hold = recents (horizontal cards, flick up to close), edge swipe = back (Alt+Left to the app). App windows are always maximized and drawn without close/minimize/maximize buttons.
 - **Typography:** large, light-weight lowercase headings; content-first, minimal chrome. Font: **Selawik** (OFL).
 - **Layouts:** "pivot" (swipeable tabs with large headers) and "panorama" (wide horizontally scrolling page) as reusable QML components.
 - **Motion:** tilt on press, turnstile page transitions, tile flip/peek animations, continuum transitions. Motion is a core feature — budget time for it.

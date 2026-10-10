@@ -65,3 +65,9 @@ Desk research only. Nothing has been tested on the device yet.
 **Decision:** Ship the GNOME mobile-friendly apps as defaults (Calls, Chats, Contacts, Clocks, Maps, Web, Camera, etc. — see ARCHITECTURE.md → Apps) with GNOME Software + Flathub as the app store. Skip the Stage 0 "one week on web apps" gap-list exercise.
 **Why:** The maintainer is happy with the GNOME app set and the Flathub store, and doesn't need to validate a daily-app gap before building. This meets the Stage 0 gap-list exit criterion by decision instead of by trial.
 **Revisit:** In Stage 4, if a daily app turns out to have no workable replacement.
+
+### 012 — Gesture navigation, recents and app list in the tile UI (2026-10-10)
+**Decision:** The shell uses Android-style gestures instead of navigation buttons: swipe up from the bottom goes home, swipe up and hold opens recents, and an edge swipe goes back. The app list and tiles are built from freedesktop `.desktop` files and icons. App windows are always maximized, with GTK window buttons removed via the `button-layout` GSettings default.
+**Why:** The maintainer asked for gestures and a recents view. Using `.desktop` files means every installed app (native or Flatpak) appears with no per-app work. Hiding window buttons makes desktop-capable GTK apps look like phone apps.
+**Known gap:** Linux apps have no system "back" API. Back is sent as Alt+Left, which libadwaita navigation views, Kirigami page stacks and browsers handle, and other apps ignore.
+**Alternatives:** WP-style hardware-like back/start/search button bar (the first spike had this; dropped in favour of gestures).

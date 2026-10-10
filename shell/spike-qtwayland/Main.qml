@@ -2,24 +2,154 @@ import QtQuick
 import QtQuick.Window
 import QtWayland.Compositor
 import QtWayland.Compositor.XdgShell
+import QtQml.Models
+import QtCore
 
 WaylandCompositor {
     id: comp
     socketName: "lumen-0"
 
-    ListModel { id: apps }         // one entry per open app window
-    property bool appShown: false
+    ListModel { id: apps }              // one entry per open app window: { surf }
+    property string view: "start"      // "start" | "app" | "recents"
+    property int current: -1           // index into apps of the app on screen
+    property real pull: 0              // 0..1, how far the bottom gesture has dragged
+    property bool tilesOut: false
+    property color accent: "#0050ef"   // WP "cobalt"
+    property int editIndex: -1         // tile in edit mode (long-pressed), or -1
 
-    function launch(cmd) {
-        for (let i = 0; i < tiles.children.length; ++i)
-            if (tiles.children[i].swingOut) tiles.children[i].swingOut()
-        launchTimer.command = cmd
-        launchTimer.restart()
+    // ---- pinned tiles (persisted) -----------------------------------------
+
+    readonly property var defaultPins: [
+        { id: "org.gnome.clocks", size: "wide" },
+        { id: "org.gnome.Calculator", size: "medium" },
+        { id: "org.gnome.Weather", size: "medium" },
+        { id: "org.gnome.TextEditor", size: "small" },
+        { id: "org.gnome.Nautilus", size: "small" },
+        { id: "org.gnome.Ptyxis", size: "small" },
+        { id: "org.gnome.Settings", size: "small" },
+        { id: "org.gnome.Software", size: "wide" },
+    ]
+    Settings { id: prefs; category: "start"; property string pinned: "" }
+    // pins whose app is no longer installed are dropped
+    property var pins: (prefs.pinned ? JSON.parse(prefs.pinned) : defaultPins)
+                       .filter(p => appModel.get(p.id).appId !== undefined)
+
+    function savePins(p) { prefs.pinned = JSON.stringify(p) }
+    function pin(appId) {
+        if (pins.some(p => p.id === appId)) return
+        savePins(pins.concat([{ id: appId, size: "medium" }]))
     }
-    function showStart() {
-        appShown = false
-        for (let i = 0; i < tiles.children.length; ++i)
-            if (tiles.children[i].swingIn) tiles.children[i].swingIn()
+    function unpin(i) { editIndex = -1; savePins(pins.filter((_, j) => j !== i)) }
+    function cycleSize(i) {
+        const next = { medium: "small", small: "wide", wide: "medium" }
+        savePins(pins.map((p, j) => j === i ? { id: p.id, size: next[p.size] } : p))
+    }
+
+    // WP-style packing on a 4-column grid: each tile takes the first free
+    // spot (row-major) that fits it. Returns cells in tile units.
+    function packTiles(list) {
+        const used = []
+        const free = (r, c) => !(used[r] && used[r][c])
+        const out = []
+        let rows = 0
+        for (const p of list) {
+            const w = p.size === "small" ? 1 : p.size === "medium" ? 2 : 4
+            const h = p.size === "small" ? 1 : 2
+            let placed = false
+            for (let r = 0; !placed; ++r)
+                for (let c = 0; c + w <= 4 && !placed; ++c) {
+                    let ok = true
+                    for (let dr = 0; dr < h && ok; ++dr)
+                        for (let dc = 0; dc < w && ok; ++dc) ok = free(r + dr, c + dc)
+                    if (!ok) continue
+                    for (let dr = 0; dr < h; ++dr) {
+                        used[r + dr] = used[r + dr] || []
+                        for (let dc = 0; dc < w; ++dc) used[r + dr][c + dc] = true
+                    }
+                    out.push({ r: r, c: c, w: w, h: h })
+                    rows = Math.max(rows, r + h)
+                    placed = true
+                }
+        }
+        return { list: out, rows: rows }
+    }
+
+    // ---- navigation -------------------------------------------------------
+
+    function swingTiles(out) {
+        if (tilesOut === out) return
+        tilesOut = out
+        for (let i = 0; i < tiles.children.length; ++i) {
+            const t = tiles.children[i]
+            if (t.swingOut) out ? t.swingOut() : t.swingIn()
+        }
+    }
+
+    // window app_id → desktop id (they usually match; StartupWMClass covers the rest)
+    function indexOfApp(appId) {
+        for (let i = 0; i < apps.count; ++i) {
+            const winId = apps.get(i).surf.toplevel.appId
+            if (winId === appId || appModel.get(winId).appId === appId) return i
+        }
+        return -1
+    }
+
+    function launch(appId, exec) {
+        editIndex = -1
+        const running = indexOfApp(appId)   // one window per app, like Android
+        if (running >= 0) { openApp(running); return }
+        swingTiles(true)
+        launchTimer.command = exec
+        launchTimer.restart()
+        launchTimeout.restart()
+    }
+
+    function openApp(i) {
+        launchTimeout.stop()
+        current = i
+        swingTiles(true)
+        view = "app"
+        Qt.callLater(() => appRepeater.itemAt(comp.current)?.takeFocus())
+    }
+
+    function goHome() {
+        view = "start"
+        editIndex = -1
+        pager.currentIndex = 0
+        swingTiles(false)
+    }
+
+    function showRecents() {
+        if (apps.count === 0) return
+        view = "recents"
+        cards.positionViewAtIndex(Math.max(current, 0), ListView.Center)
+    }
+
+    // Android "back". Linux apps have no back API, so send Alt+Left: GTK/libadwaita
+    // navigation views, Kirigami page stacks and browsers all treat it as back.
+    function back() {
+        if (view === "recents") { current >= 0 ? openApp(current) : goHome(); return }
+        if (view === "start") {
+            if (editIndex >= 0) editIndex = -1
+            else pager.currentIndex = 0
+            return
+        }
+        const seat = comp.defaultSeat
+        seat.sendKeyEvent(Qt.Key_Alt, true)
+        seat.sendKeyEvent(Qt.Key_Left, true)
+        seat.sendKeyEvent(Qt.Key_Left, false)
+        seat.sendKeyEvent(Qt.Key_Alt, false)
+    }
+
+    function appClosed(i) {
+        apps.remove(i)
+        if (i === current) {
+            current = -1
+            if (view === "app") goHome()
+        } else if (i < current) {
+            current--
+        }
+        if (apps.count === 0 && view === "recents") goHome()
     }
 
     Timer {   // start the app once the tiles have swung out
@@ -28,12 +158,18 @@ WaylandCompositor {
         interval: 400
         onTriggered: launcher.launch(comp.socketName, command)
     }
-
+    Timer {   // app never showed a window: don't leave the user on a black screen
+        id: launchTimeout
+        interval: 8000
+        onTriggered: if (comp.view === "start") comp.goHome()
+    }
     Timer {
         id: shotTimer
         interval: 3000
         onTriggered: win.contentItem.grabToImage(r => r.saveToFile(shotPath))
     }
+
+    // ---- screen -----------------------------------------------------------
 
     WaylandOutput {
         sizeFollowsWindow: true
@@ -46,57 +182,94 @@ WaylandCompositor {
 
             Rectangle { anchors.fill: parent; color: "black" }   // so screenshots aren't transparent
 
-            Item {   // start screen
-                id: start
-                anchors { fill: parent; bottomMargin: navBar.height }
-                visible: !comp.appShown || appView.turn > 0
+            ListView {   // start ⇄ app list, side by side like WP
+                id: pager
+                anchors.fill: parent
+                orientation: ListView.Horizontal
+                snapMode: ListView.SnapOneItem
+                highlightRangeMode: ListView.StrictlyEnforceRange
+                boundsBehavior: Flickable.StopAtBounds
+                highlightMoveDuration: 250
+                interactive: comp.editIndex < 0
+                model: ObjectModel {
+                    Flickable {   // start screen
+                        id: start
+                        width: pager.width; height: pager.height
+                        contentHeight: tiles.y + tiles.height + 120
+                        boundsBehavior: Flickable.StopAtBounds
 
-                Text {
-                    id: header
-                    text: "start"
-                    color: "white"
-                    font { pixelSize: 44; weight: Font.Light }
-                    x: 12; y: 16
-                }
+                        MouseArea { width: start.width; height: start.contentHeight; onClicked: comp.editIndex = -1 }
 
-                Flow {
-                    id: tiles
-                    x: 12; y: header.y + header.height + 16
-                    width: parent.width - 24
-                    spacing: 8
-                    readonly property int medium: (width - spacing) / 2
-
-                    Tile {
-                        id: clockTile
-                        width: parent.width; height: tiles.medium; order: 0
-                        label: "Clocks"; command: ["gnome-clocks"]
-                        onActivated: comp.launch(command)
-                        content: Text {   // a "live tile" fed by system data
-                            id: clockText
+                        Text {
+                            id: header
+                            text: "start"
                             color: "white"
-                            font { pixelSize: 64; weight: Font.Light }
-                            anchors { left: parent.left; top: parent.top; margins: 12 }
-                            Timer {
-                                interval: 1000; running: true; repeat: true; triggeredOnStart: true
-                                onTriggered: clockText.text = Qt.formatTime(new Date(), "hh:mm")
+                            font { pixelSize: 44; weight: Font.Light }
+                            x: 12; y: 16
+                            opacity: comp.tilesOut ? 0 : 1
+                            Behavior on opacity { NumberAnimation { duration: 150 } }
+                        }
+
+                        Item {
+                            id: tiles
+                            x: 12; y: header.y + header.height + 16
+                            width: start.width - 24
+                            readonly property real gap: 8
+                            readonly property real unit: (width - 3 * gap) / 4
+                            readonly property var cells: comp.packTiles(comp.pins)
+                            height: cells.rows * (unit + gap)
+
+                            Repeater {
+                                model: comp.pins
+                                Tile {
+                                    required property var modelData
+                                    required property int index
+                                    readonly property var cell: tiles.cells.list[index]
+                                    appId: modelData.id
+                                    size: modelData.size
+                                    order: cell.r
+                                    editing: comp.editIndex === index
+                                    x: cell.c * (tiles.unit + tiles.gap)
+                                    y: cell.r * (tiles.unit + tiles.gap)
+                                    width: cell.w * tiles.unit + (cell.w - 1) * tiles.gap
+                                    height: cell.h * tiles.unit + (cell.h - 1) * tiles.gap
+                                    onActivated: comp.launch(info.appId, info.exec)
+                                    onEditRequested: comp.editIndex = comp.editIndex === index ? -1 : index
+                                    onUnpinRequested: comp.unpin(index)
+                                    onResizeRequested: comp.cycleSize(index)
+                                }
                             }
                         }
+
+                        Rectangle {   // → app list
+                            anchors { right: parent.right; rightMargin: 16 }
+                            y: tiles.y + tiles.height + 24
+                            width: 44; height: 44; radius: 22
+                            color: "transparent"; border { color: "white"; width: 2 }
+                            opacity: comp.tilesOut ? 0 : 1
+                            Text { anchors.centerIn: parent; text: "→"; color: "white"; font.pixelSize: 22 }
+                            MouseArea { anchors.fill: parent; onClicked: pager.currentIndex = 1 }
+                        }
                     }
-                    Tile { width: tiles.medium; height: width; order: 1; label: "Calculator"; command: ["gnome-calculator"]; onActivated: comp.launch(command) }
-                    Tile { width: tiles.medium; height: width; order: 2; label: "Text Editor"; command: ["gnome-text-editor"]; onActivated: comp.launch(command) }
-                    Tile { width: tiles.medium; height: width; order: 3; label: "Weather"; command: ["gnome-weather"]; onActivated: comp.launch(command) }
-                    Tile { width: tiles.medium; height: width; order: 4; label: "Files"; command: ["nautilus", "--new-window"]; onActivated: comp.launch(command) }
-                    Tile { width: parent.width; height: tiles.medium; order: 5; label: "Terminal"; command: ["ptyxis", "--standalone"]; onActivated: comp.launch(command) }
+
+                    AppList {
+                        width: pager.width; height: pager.height
+                        accent: comp.accent
+                        onLaunchRequested: (appId, exec) => comp.launch(appId, exec)
+                        onPinRequested: (appId) => { comp.pin(appId); pager.currentIndex = 0 }
+                    }
                 }
             }
 
-            Item {   // app layer: shows the most recent window, full screen
+            Item {   // app layer: the current app, full screen
                 id: appView
-                anchors { fill: parent; bottomMargin: navBar.height }
-                property real turn: comp.appShown ? 0 : 1
+                anchors.fill: parent
+                property real turn: comp.view === "app" ? 0 : 1
                 Behavior on turn { NumberAnimation { duration: 300; easing.type: Easing.OutQuad } }
                 visible: turn < 1
                 opacity: 1 - turn * 0.6
+                // follow the finger during the bottom swipe
+                scale: 1 - comp.pull * 0.5
                 transform: Rotation {
                     origin.x: 0; origin.y: appView.height / 2
                     axis { x: 0; y: 1; z: 0 }
@@ -104,61 +277,176 @@ WaylandCompositor {
                 }
 
                 Repeater {
+                    id: appRepeater
                     model: apps
                     ShellSurfaceItem {
                         shellSurface: model.surf
                         anchors.fill: parent
-                        visible: index === apps.count - 1
+                        visible: index === comp.current
+                        onSurfaceDestroyed: comp.appClosed(index)
                         // Phone rule: apps are always maximized. GTK sends
                         // unset_maximized on startup, which would undo ours.
                         Connections {
                             target: model.surf.toplevel
                             function onMaximizedChanged() {
                                 if (!target.maximized)
-                                    target.sendMaximized(Qt.size(appView.width, appView.height))
+                                    target.sendMaximized(Qt.size(win.width, win.height))
                             }
-                        }
-                        onSurfaceDestroyed: {
-                            apps.remove(index)
-                            if (apps.count === 0) comp.showStart()
                         }
                     }
                 }
             }
 
-            Rectangle {   // navigation bar: back / start
-                id: navBar
-                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                height: 48
-                color: "black"
-                Row {
-                    anchors.centerIn: parent
-                    spacing: 96
-                    Text {
-                        text: "←"; color: "white"; font.pixelSize: 26
-                        MouseArea {   // back = close the current app
-                            anchors.fill: parent; anchors.margins: -16
-                            onClicked: if (comp.appShown && apps.count > 0)
-                                apps.get(apps.count - 1).surf.toplevel.sendClose()
+            Item {   // recents: horizontal cards of open apps
+                id: recents
+                anchors.fill: parent
+                opacity: comp.view === "recents" ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 180 } }
+
+                Rectangle { anchors.fill: parent; color: "#111" }
+                MouseArea { anchors.fill: parent; onClicked: comp.goHome() }   // tap empty space
+
+                Text {
+                    text: "recent"
+                    color: "white"
+                    font { pixelSize: 44; weight: Font.Light }
+                    x: 12; y: 16
+                }
+
+                ListView {
+                    id: cards
+                    readonly property real cardScale: 0.62
+                    readonly property real cardW: win.width * cardScale
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    height: win.height * cardScale + 40
+                    orientation: ListView.Horizontal
+                    spacing: 20
+                    leftMargin: (width - cardW) / 2
+                    rightMargin: leftMargin
+                    snapMode: ListView.SnapToItem
+                    model: apps
+
+                    delegate: Item {
+                        id: card
+                        width: cards.cardW
+                        height: cards.height
+
+                        Text {
+                            text: model.surf ? model.surf.toplevel.title : ""
+                            color: "white"
+                            font.pixelSize: 16
+                            elide: Text.ElideRight
+                            width: parent.width
                         }
-                    }
-                    Rectangle {
-                        width: 22; height: 22; radius: 11
-                        color: "transparent"; border { color: "white"; width: 2 }
-                        MouseArea { anchors.fill: parent; anchors.margins: -16; onClicked: comp.showStart() }
+
+                        Item {   // live, input-less second view of the app's surface
+                            id: frame
+                            y: 32
+                            width: parent.width
+                            height: win.height * cards.cardScale
+                            clip: true
+                            opacity: 1 - Math.min(1, Math.max(0, (32 - y) / 400))
+                            Behavior on y { enabled: !closeDrag.drag.active; NumberAnimation { duration: 150 } }
+
+                            WaylandQuickItem {
+                                surface: model.surf ? model.surf.surface : null
+                                inputEventsEnabled: false
+                                transform: Scale { xScale: cards.cardScale; yScale: cards.cardScale }
+                            }
+
+                            MouseArea {   // tap = switch to it, flick up = close it
+                                id: closeDrag
+                                anchors.fill: parent
+                                drag { target: frame; axis: Drag.YAxis; minimumY: -win.height; maximumY: 32 }
+                                onClicked: comp.openApp(index)
+                                onReleased: {
+                                    if (frame.y < -120) model.surf.toplevel.sendClose()
+                                    frame.y = 32
+                                }
+                            }
+                        }
                     }
                 }
             }
+
+            // ---- gestures (on top of everything, like Android's gesture nav) ----
+
+            Rectangle {   // gesture handle
+                anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: 6 }
+                width: 110; height: 4; radius: 2
+                color: "white"; opacity: 0.6
+                visible: comp.view !== "recents"
+            }
+
+            MouseArea {   // bottom edge: swipe up = home, swipe up and hold = recents
+                id: bottomEdge
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                height: 24
+                enabled: comp.view !== "recents"
+                preventStealing: true
+                property real startY: 0
+                property bool held: false
+
+                onPressed: (m) => { startY = m.y; held = false }
+                onPositionChanged: (m) => {
+                    const dy = Math.max(0, startY - m.y)
+                    comp.pull = Math.min(1, dy / win.height)
+                    if (dy > 100 && !held) holdTimer.restart()   // fires once the finger rests
+                }
+                onReleased: {
+                    holdTimer.stop()
+                    const swiped = comp.pull > 0.08
+                    comp.pull = 0
+                    if (held) return                                // already in recents
+                    if (!swiped) return
+                    if (comp.view === "app") comp.goHome()
+                    else comp.showRecents()                         // from start: open recents
+                }
+                Timer {
+                    id: holdTimer
+                    interval: 250
+                    onTriggered: { bottomEdge.held = true; comp.pull = 0; comp.showRecents() }
+                }
+            }
+
+            component BackEdge: MouseArea {
+                id: edge
+                property real startX: 0
+                property real dist: 0
+                width: 16
+                preventStealing: true
+                onPressed: (m) => { startX = m.x; dist = 0 }
+                onPositionChanged: (m) => dist = Math.abs(m.x - startX)
+                onReleased: { if (dist > 60) comp.back(); dist = 0 }
+
+                Rectangle {   // back arrow bubble that follows the finger
+                    width: 36; height: 36; radius: 18
+                    color: "white"
+                    opacity: Math.min(1, edge.dist / 60) * 0.9
+                    visible: edge.pressed && edge.dist > 4
+                    y: edge.mouseY - height / 2
+                    x: edge.x < win.width / 2 ? Math.min(edge.dist, 60) - 20
+                                              : edge.width - Math.min(edge.dist, 60) - 16
+                    Text { anchors.centerIn: parent; text: "‹"; font.pixelSize: 28; color: "black" }
+                }
+            }
+            BackEdge { anchors { left: parent.left; top: parent.top; bottom: bottomEdge.top } }
+            BackEdge { anchors { right: parent.right; top: parent.top; bottom: bottomEdge.top } }
         }
     }
 
-    Component.onCompleted: if (shotPath) shotTimer.restart()   // start-screen shot
+    Component.onCompleted: {
+        pager.currentIndex = startPage
+        if (shotPath) shotTimer.restart()   // start-screen shot
+    }
 
     XdgShell {
         onToplevelCreated: (toplevel, xdgSurface) => {
-            toplevel.sendMaximized(Qt.size(win.width, win.height - navBar.height))
+            toplevel.sendMaximized(Qt.size(win.width, win.height))
             apps.append({ surf: xdgSurface })
-            comp.appShown = true
+            comp.openApp(apps.count - 1)
             if (shotPath) shotTimer.restart()
         }
     }
