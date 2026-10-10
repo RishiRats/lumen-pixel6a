@@ -1,4 +1,4 @@
-# CLAUDE.md — Pixel 6a Linux Phone OS
+# CLAUDE.md — Lumen (Pixel 6a Linux Phone OS)
 
 This file gives Claude Code the context for this repository. Read it fully before making changes.
 Deeper detail lives in `docs/` — read the relevant file before working in that area.
@@ -19,7 +19,7 @@ A **lightweight, security-focused Linux phone OS for the Google Pixel 6a** (code
 - **Audience:** privacy enthusiasts, security people, tinkerers — people who accept the trade-offs (no tap to pay, no Play Integrity apps).
 - **Not a goal:** replacing Android for mainstream users.
 - **Philosophy:** integrate, don't reinvent. Reuse existing open-source components wherever they work; our value is in choosing, hardening, integrating and polishing them.
-- **Working name:** TBD (use `<OS_NAME>` as a placeholder in code and docs until chosen).
+- **Name:** **Lumen** (see `docs/DECISIONS.md` 009). Use `lumen` for package, binary and service names (e.g. `lumen-shell`).
 - **Maintainer:** solo developer (Rishi, GitHub `RishiRats`), working evenings/weekends. Prefer simple, maintainable solutions over clever ones.
 
 ## 2. Stack at a glance

@@ -79,7 +79,7 @@ The largest stage in the project. Develop nested on the laptop first; move to th
 - Tilt, turnstile, tile flips, continuum transitions.
 - Pivot and panorama QML components.
 - Settings app styled in tile UI.
-- Choose and apply the OS name and branding.
+- Apply the Lumen name and branding (logo, boot splash, first-boot screen).
 
 **Exit:** Phosh removed from the image; first-boot experience is the tile UI end to end. Budget the most time here — this is where solo projects usually stall.
 

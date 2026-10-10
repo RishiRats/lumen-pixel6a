@@ -44,3 +44,9 @@ Append new entries at the bottom. Format: number, date, decision, why, alternati
 **Costs accepted:** Stage 5 becomes the largest piece of work in the project; the shell must reimplement lock screen, notifications, action center and keyboard integration that Phosh provided; GTK/libadwaita apps won't look fully native; the shell is new privileged code (see SECURITY.md).
 **Constraints:** use the design language only — no Microsoft assets or Segoe UI (use Selawik); don't use the name "Metro"; live tiles fed by the OS, never dependent on app developers.
 **Alternatives:** Hybrid (keep Phosh, replace only the home screen — faster but limited motion and inconsistent feel); retheme Phosh (quickest, doesn't feel like the target design).
+
+### 009 — OS name: Lumen (2026-10-10)
+**Decision:** The OS is called **Lumen**. Lowercase `lumen` is used in package, binary and service names (e.g. `lumen-shell`).
+**Why:** Short and easy to say. It nods to Lumia without using any Microsoft mark, and "light" suits a lightweight OS.
+**Alternatives:** MetroOS (rejected: "Metro" is the name Microsoft dropped after a trademark dispute with Metro AG, and CLAUDE.md forbids it), TileOS, Pivot, Turnstile, Panorama.
+**To verify:** check for existing projects or trademarks named Lumen in software/OS before public launch, and pick a distinctive repo/domain name (e.g. `lumen-os`).
