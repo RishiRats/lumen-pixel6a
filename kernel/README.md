@@ -114,3 +114,25 @@ History:
   `adb shell dumpsys dropbox --print SYSTEM_LAST_KMSG`.
 - Restore to stock: flash the stock `vbmeta`, `boot`, and (in fastbootd) `vendor_dlkm` from the
   factory image (`~/lumen-work/factory/stock-img/`).
+
+## Stage 1 USB bring-up status (2026-10-10 night)
+
+**Established by logs:** our kernel + the Halium initrd boot to the rescue shell: all vendor_boot
+modules load by 2.7 s, userdata is found, `exynos-dwc3` switches to device mode, and the host
+enumerated `18d1:d001` ("Halium initrd") with an NCM link in several runs (19:36, 20:13, 20:54).
+`boot-dbg4.img` (rescue shell, `lumen.reboot_after=90`) worked each time it was tried before ~21:00.
+
+**Not established:** why the same images stopped enumerating later (a control run of dbg4 itself failed
+at 21:25). A loose USB-C cable was found around 21:30 and may explain some failures. No log was ever
+captured from a failing run, so "hang inside the phone" vs "USB link not coming up" is unproven.
+
+**Tried without effect:** UDC re-bind loop (made it worse), early-opened sysrq fds, `b_sess` 0→1
+restart, `panic=5`, `hung_task_panic=1`. A held power button is a hard reset and wipes pstore, so the
+failing boot's log is lost every time.
+
+**Next:** (1) re-run the *original* dbg4 recipe with a known-good cable and port to see whether it still
+works at all; (2) capture a log from a failing boot via a warm reboot (needs the watchdog armed, not
+verified); (3) only then change the ramdisk again.
+
+**Process note:** never start a device test from an automated wait-for-fastboot loop: it races the
+user's button press (the phone booted with buttons still held and was forced back to fastboot).
