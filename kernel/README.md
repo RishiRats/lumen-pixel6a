@@ -176,16 +176,45 @@ enumerates `18d1:d001` either**, under every variation tried:
 
 **New clue:** the minimal-churn `fastboot boot` showed a **white** Google splash; every failing
 attempt before (churned boots, and `boot-run`) showed a **dark** Google screen. White = normal
-kernel handoff; dark = stalled/early-fail. Boot *path* differs but USB is absent either way.
+kernel handoff; dark = stalled/early-fail. Boot *path* differs but USB is absent either way --
+the screen colour tracks the boot procedure, NOT whether USB comes up.
 
-**Prime suspect (untested):** the one persistent on-device change from the working 22:18 state that
-was NOT reverted is the **`vbmeta-verity-off.img` flash** to `vbmeta_a`. At 22:18 vbmeta was in its
-prior (likely stock) state. **Next session, first step:** restore stock vbmeta (from
-`~/lumen-work/factory/`), cold-boot, and re-run the minimal-churn `fastboot boot boot-dbg4.img`. If
-dbg4 enumerates again, `vbmeta-verity-off` is the culprit and needs rebuilding.
+**vbmeta ruled out too:** restored STOCK vbmeta (`~/lumen-work/factory/stock-img/vbmeta.img`,
+confirmed different from the verity-off one), cold-boot, single `fastboot boot boot-dbg4.img` --
+still no `d001`. So vbmeta is not it. `fastboot format userdata`/`metadata` is unavailable (both
+partitions report type `raw`, no FS for the bootloader to format).
 
-**Still blocked:** no way to capture the phone's own boot console without USB (pstore read needs a
-working rescue shell = circular). Getting any device-side log is the key unlock.
+### PROVEN (2026-10-10 ~23:17): it IS a hang inside the phone, not a USB-link problem
 
-**Device left in:** `userdata` + `metadata` erased (our test rootfs wiped; `userdata-sparse.img`
-still on disk to re-flash); `boot_a` = `boot-run.img`; `vbmeta_a` = `vbmeta-verity-off.img`.
+Captured host `dmesg` across two dbg4 boot attempts (23:17 and 23:26), on a second cable, with
+stock vbmeta. Each time the host logged the phone enumerating **perfectly** in fastboot:
+
+```
+usb 8-1: New USB device found, idVendor=18d1, idProduct=4ee0   <- 4ee0 = fastboot
+usb 8-1: Product: Pixel 6a  Manufacturer: Google  SerialNumber: REDACTED-SERIAL
+usb 8-1: USB disconnect        <- the instant `fastboot boot` handed off to dbg4
+```
+
+After the disconnect (dbg4 taking over): **total silence -- no `18d1:d001` (the Halium-initrd
+NCM gadget), no failed enumeration, nothing**, for the full 40-45 s watch, both times.
+
+**This settles the README's open question** ("'hang inside the phone' vs 'USB link not coming up'
+is unproven"): the USB link / cable / host / xHCI are flawless (fastboot `4ee0` enumerates every
+time); dbg4's kernel **hangs before it ever configures the USB gadget**. Device-side, confirmed
+twice with a host log.
+
+dbg4 has been intermittent all evening (worked 19:36/20:13/20:54/22:18; failed 21:25 and every
+attempt after ~22:40 despite cold boots, 2 cables, both vbmetas, all userdata states). The 22:18
+cold-boot "fix" no longer helps -- so whatever shifted, it is now a reliable early-boot hang, not
+the earlier wedged-controller intermittency.
+
+**Next step (the real one): get a kernel log of the hang -- a BUILD task, not more booting.** Add
+**pstore/ramoops console** to the dbg kernel (reserved-mem ramoops region, `console=ramoops` or
+`ramoops.console_size`, plus `earlycon`) so a hang is written to a RAM area that survives a WARM
+reboot; then dump `/sys/fs/pstore/console-ramoops` on a following boot. This is step (2) from the
+earlier "Next" list, now on the critical path. Only after a log do we know what the kernel is
+hanging on. Do NOT keep re-booting dbg4 blind -- it is proven not to enumerate.
+
+**Device left in:** `userdata` + `metadata` erased/raw (test rootfs wiped; `userdata-sparse.img`
+still on disk to re-flash); `boot_a` = `boot-run.img`; `vbmeta_a` = STOCK vbmeta (restored this
+session).
