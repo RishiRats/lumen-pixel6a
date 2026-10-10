@@ -15,7 +15,11 @@ WaylandCompositor {
     property real pull: 0              // 0..1, how far the bottom gesture has dragged
     property bool tilesOut: false
     property color accent: "#0050ef"   // WP "cobalt"
-    property int editIndex: -1         // tile in edit mode (long-pressed), or -1
+    property int editIndex: -1
+    property real launchedAt: 0        // set while a launch is pending; also for timing
+    property bool splashVisible: false // WP-style splash while an app starts
+    property string splashIcon: ""
+    property bool skipTurn: false      // app replaces the splash without a second turnstile         // tile in edit mode (long-pressed), or -1
 
     // ---- pinned tiles (persisted) -----------------------------------------
 
@@ -98,9 +102,11 @@ WaylandCompositor {
         editIndex = -1
         const running = indexOfApp(appId)   // one window per app, like Android
         if (running >= 0) { openApp(running); return }
-        swingTiles(true)
-        launchTimer.command = exec
-        launchTimer.restart()
+        swingTiles(true)              // animate while the app starts, not before
+        splashIcon = appModel.get(appId).icon ?? ""
+        splashVisible = true          // instant feedback; GTK apps take ~0.5 s to draw
+        launchedAt = Date.now()
+        launcher.launch(exec)
         launchTimeout.restart()
     }
 
@@ -108,11 +114,18 @@ WaylandCompositor {
         launchTimeout.stop()
         current = i
         swingTiles(true)
+        if (splashVisible) {          // app appears under the splash, which fades out
+            skipTurn = true
+            splashVisible = false
+            Qt.callLater(() => comp.skipTurn = false)
+        }
         view = "app"
         Qt.callLater(() => appRepeater.itemAt(comp.current)?.takeFocus())
     }
 
     function goHome() {
+        splashVisible = false
+        launchedAt = 0                // a pending app won't jump in front later
         view = "start"
         editIndex = -1
         pager.currentIndex = 0
@@ -152,16 +165,21 @@ WaylandCompositor {
         if (apps.count === 0 && view === "recents") goHome()
     }
 
-    Timer {   // start the app once the tiles have swung out
-        id: launchTimer
-        property var command: []
-        interval: 400
-        onTriggered: launcher.launch(comp.socketName, command)
-    }
     Timer {   // app never showed a window: don't leave the user on a black screen
         id: launchTimeout
         interval: 8000
-        onTriggered: if (comp.view === "start") comp.goHome()
+        onTriggered: if (comp.splashVisible) comp.goHome()
+    }
+    Timer {   // dev aid, see LUMEN_SPIKE_LAUNCH in main.cpp
+        id: autoTimer
+        property int next: 0
+        interval: 2500; repeat: true
+        onTriggered: {
+            if (next >= autoLaunch.length) { stop(); return }
+            const a = appModel.get(autoLaunch[next++])
+            comp.goHome()
+            if (a.appId) comp.launch(a.appId, a.exec)
+        }
     }
     Timer {
         id: shotTimer
@@ -253,7 +271,17 @@ WaylandCompositor {
                     }
 
                     AppList {
+                        id: appList
                         width: pager.width; height: pager.height
+                        // turnstile the list out on launch, like the tiles
+                        property real turn: comp.tilesOut ? 1 : 0
+                        Behavior on turn { NumberAnimation { duration: 250; easing.type: Easing.InQuad } }
+                        opacity: 1 - turn * 0.8
+                        transform: Rotation {
+                            origin.x: 0; origin.y: appList.height / 2
+                            axis { x: 0; y: 1; z: 0 }
+                            angle: appList.turn * -90
+                        }
                         accent: comp.accent
                         onLaunchRequested: (appId, exec) => comp.launch(appId, exec)
                         onPinRequested: (appId) => { comp.pin(appId); pager.currentIndex = 0 }
@@ -265,7 +293,10 @@ WaylandCompositor {
                 id: appView
                 anchors.fill: parent
                 property real turn: comp.view === "app" ? 0 : 1
-                Behavior on turn { NumberAnimation { duration: 300; easing.type: Easing.OutQuad } }
+                Behavior on turn {
+                    enabled: !comp.skipTurn
+                    NumberAnimation { duration: 300; easing.type: Easing.OutQuad }
+                }
                 visible: turn < 1
                 opacity: 1 - turn * 0.6
                 // follow the finger during the bottom swipe
@@ -284,6 +315,38 @@ WaylandCompositor {
                         anchors.fill: parent
                         visible: index === comp.current
                         onSurfaceDestroyed: comp.appClosed(index)
+
+                        // Don't show an app until it draws full screen. GTK's first
+                        // frame is often its saved desktop size (it unmaximizes on
+                        // startup), which flashed as a small window in the corner.
+                        property bool revealed: false
+                        readonly property bool fullSize: surface !== null && surface.hasContent
+                            && surface.destinationSize.width >= win.width
+                            && surface.destinationSize.height >= win.height
+                        onFullSizeChanged: if (fullSize) reveal()
+                        function reveal() {
+                            if (revealed) return
+                            revealed = true
+                            revealFallback.stop()
+                            if (comp.launchedAt) {
+                                console.warn("lumen: " + model.surf.toplevel.appId + " visible "
+                                            + (Date.now() - comp.launchedAt) + " ms after tap"
+                                            + (fullSize ? "" : " (not full size)"))
+                                comp.launchedAt = 0
+                                comp.openApp(index)
+                            } else if (comp.view === "app") {
+                                comp.openApp(index)   // e.g. the app opened a second window
+                            }   // else: user went home meanwhile; it waits in recents
+                        }
+                        Timer {   // for apps that can't fill the screen (fixed size)
+                            id: revealFallback
+                            interval: 700
+                        }
+                        Connections {
+                            target: surface
+                            function onHasContentChanged() { if (surface.hasContent) revealFallback.start() }
+                        }
+                        Component.onCompleted: revealFallback.triggered.connect(reveal)
                         // Phone rule: apps are always maximized. GTK sends
                         // unset_maximized on startup, which would undo ours.
                         Connections {
@@ -294,6 +357,36 @@ WaylandCompositor {
                             }
                         }
                     }
+                }
+            }
+
+            Rectangle {   // splash: app icon on the accent colour until the app draws
+                id: splashView
+                anchors.fill: parent
+                color: comp.accent
+                opacity: comp.splashVisible ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+                transform: Rotation {
+                    id: splashTurn
+                    origin.x: 0; origin.y: splashView.height / 2
+                    axis { x: 0; y: 1; z: 0 }
+                }
+                SequentialAnimation {
+                    id: splashIn
+                    PropertyAction { target: splashTurn; property: "angle"; value: 80 }
+                    PauseAnimation { duration: 120 }   // let the tiles start swinging away
+                    NumberAnimation { target: splashTurn; property: "angle"; to: 0; duration: 260; easing.type: Easing.OutQuad }
+                }
+                Connections {
+                    target: comp
+                    function onSplashVisibleChanged() { if (comp.splashVisible) splashIn.restart() }
+                }
+                Image {
+                    anchors.centerIn: parent
+                    width: 96; height: 96
+                    sourceSize: Qt.size(96, 96)
+                    source: comp.splashIcon ? "image://icon/" + comp.splashIcon + "/white" : ""
                 }
             }
 
@@ -438,6 +531,8 @@ WaylandCompositor {
     }
 
     Component.onCompleted: {
+        launcher.startSession(comp.socketName)
+        if (autoLaunch.length) autoTimer.start()
         pager.currentIndex = startPage
         if (shotPath) shotTimer.restart()   // start-screen shot
     }
@@ -445,8 +540,7 @@ WaylandCompositor {
     XdgShell {
         onToplevelCreated: (toplevel, xdgSurface) => {
             toplevel.sendMaximized(Qt.size(win.width, win.height))
-            apps.append({ surf: xdgSurface })
-            comp.openApp(apps.count - 1)
+            apps.append({ surf: xdgSurface })   // shown once its delegate says it's ready
             if (shotPath) shotTimer.restart()
         }
     }

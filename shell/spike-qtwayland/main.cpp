@@ -9,21 +9,31 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 
-// Starts apps as clients of our compositor instead of the host desktop.
+#include <csignal>
+#include <sys/prctl.h>
+
+// The app session: one private D-Bus session bus shared by every app the shell
+// starts, like a real phone session, plus the environment apps run with.
 class Launcher : public QObject
 {
     Q_OBJECT
 public:
     using QObject::QObject;
-
-    Q_INVOKABLE void launch(const QString &socket, const QStringList &command)
+    ~Launcher() override
     {
-        auto env = QProcessEnvironment::systemEnvironment();
-        env.insert("WAYLAND_DISPLAY", socket);
-        env.insert("GDK_BACKEND", "wayland");
-        env.insert("QT_QPA_PLATFORM", "wayland");
-        env.remove("DISPLAY"); // no silent fallback to XWayland on the host
-        env.insert("GTK_A11Y", "none"); // the private bus below has no a11y bus
+        m_bus.terminate();
+        m_bus.waitForFinished(1000);
+    }
+
+    // Called once the compositor socket exists.
+    Q_INVOKABLE void startSession(const QString &socket)
+    {
+        m_env = QProcessEnvironment::systemEnvironment();
+        m_env.insert("WAYLAND_DISPLAY", socket);
+        m_env.insert("GDK_BACKEND", "wayland");
+        m_env.insert("QT_QPA_PLATFORM", "wayland");
+        m_env.remove("DISPLAY"); // no silent fallback to XWayland on the host
+        m_env.insert("GTK_A11Y", "none"); // no a11y bus on the private session
 
         // Phone settings for GTK apps, kept out of the host desktop's dconf:
         // button-layout ':' removes close/minimize/maximize from headerbars.
@@ -36,17 +46,47 @@ public:
                           "[org/gnome/desktop/interface]\n"
                           "color-scheme='prefer-dark'\n"   // WP default: dark theme
                           "accent-color='blue'\n");        // closest libadwaita accent to cobalt
-        env.insert("XDG_CONFIG_HOME", config);
-        env.insert("GSETTINGS_BACKEND", "keyfile");
+        m_env.insert("XDG_CONFIG_HOME", config);
+        m_env.insert("GSETTINGS_BACKEND", "keyfile");
 
-        // GNOME apps are D-Bus single-instance: without a private session bus
-        // they'd just open a window in the already-running host copy.
+        // GNOME apps are D-Bus single-instance, so on the host bus they'd open
+        // in the desktop's copy. One bus for the whole session (not one per
+        // app) keeps services like the portal warm between launches.
+        m_env.remove("DBUS_SESSION_BUS_ADDRESS");
+        m_bus.setProcessEnvironment(m_env); // services it activates inherit this
+        m_bus.setProgram("dbus-daemon");
+        m_bus.setArguments({ "--session", "--nofork", "--print-address=1" });
+        m_bus.setChildProcessModifier([] { prctl(PR_SET_PDEATHSIG, SIGTERM); }); // die with the shell
+        m_bus.start();
+        if (!m_bus.waitForReadyRead(3000)) {
+            qWarning("lumen: private session bus failed to start");
+            return;
+        }
+        m_env.insert("DBUS_SESSION_BUS_ADDRESS", QString::fromUtf8(m_bus.readLine()).trimmed());
+
+        // Warm up the settings portal now so the first app launch doesn't pay
+        // for its cold start (~2 s measured on the laptop).
+        launch({ "gdbus", "call", "--session", "--dest", "org.freedesktop.portal.Desktop",
+                 "--object-path", "/org/freedesktop/portal/desktop",
+                 "--method", "org.freedesktop.portal.Settings.ReadAll", "[]" }, true);
+    }
+
+    Q_INVOKABLE void launch(const QStringList &command, bool quiet = false)
+    {
+        if (command.isEmpty())
+            return;
         QProcess p;
-        p.setProcessEnvironment(env);
-        p.setProgram("dbus-run-session");
-        p.setArguments(QStringList{"--"} + command);
+        p.setProcessEnvironment(m_env);
+        if (quiet)
+            p.setStandardOutputFile(QProcess::nullDevice());
+        p.setProgram(command.first());
+        p.setArguments(command.mid(1));
         p.startDetached();
     }
+
+private:
+    QProcess m_bus;
+    QProcessEnvironment m_env;
 };
 
 int main(int argc, char *argv[])
@@ -73,6 +113,10 @@ int main(int argc, char *argv[])
     engine.rootContext()->setContextProperty("shotPath", qEnvironmentVariable("LUMEN_SPIKE_SHOT"));
     // Dev aid: LUMEN_SPIKE_PAGE=1 opens on the app list.
     engine.rootContext()->setContextProperty("startPage", qEnvironmentVariableIntValue("LUMEN_SPIKE_PAGE"));
+    // Dev aid: LUMEN_SPIKE_LAUNCH=id1,id2 launches those apps in turn, through the
+    // same path as a tap, and logs tap-to-visible time.
+    engine.rootContext()->setContextProperty("autoLaunch",
+        qEnvironmentVariable("LUMEN_SPIKE_LAUNCH").split(',', Qt::SkipEmptyParts));
     engine.loadFromModule("LumenSpike", "Main");
     return engine.rootObjects().isEmpty() ? 1 : app.exec();
 }

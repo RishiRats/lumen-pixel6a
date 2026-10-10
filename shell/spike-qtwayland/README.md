@@ -25,12 +25,13 @@ A phone-shaped window opens. Drag with the mouse to use the gestures:
 Tiles and the app list come from the installed `.desktop` files, so every installed app (including
 Flatpaks) shows up with its icon. Pinned tiles persist in `~/.config/Lumen/shell-spike.conf`.
 
-You can also point any app at it by hand: `WAYLAND_DISPLAY=lumen-0 GDK_BACKEND=wayland gnome-calculator`.
-GNOME apps are D-Bus single-instance, so if a copy is already running on your desktop, launch through
-`dbus-run-session --` (the tiles do this for you).
+The shell starts its own private D-Bus session bus, and every app it launches joins that bus. GNOME
+apps are D-Bus single-instance, so on your desktop's bus they'd open in the desktop's copy instead.
 
 Dev aids: `LUMEN_SPIKE_SHOT=/tmp/shot.png` saves a screenshot 3 s after startup and 3 s after an app
-opens. `LUMEN_SPIKE_PAGE=1` starts on the app list.
+opens. `LUMEN_SPIKE_PAGE=1` starts on the app list. `LUMEN_SPIKE_LAUNCH=org.gnome.Calculator,...`
+launches apps through the tap path and logs tap-to-visible times (add `QT_FORCE_STDERR_LOGGING=1`:
+Fedora's Qt otherwise logs to the journal).
 
 ## Findings so far
 
@@ -47,6 +48,18 @@ opens. `LUMEN_SPIKE_PAGE=1` starts on the app list.
 - 18 of the GNOME apps on the laptop declare `X-Purism-FormFactor=Mobile` (Calculator, Clocks,
   Weather, Files, Settings, Software, Camera, Maps, Contacts, Calendar...). These are the apps
   Phosh/postmarketOS ship; at phone width they switch to their mobile layout.
+- **Launch latency** (laptop): about 0.5–0.75 s from tap to the app's first full-screen frame, which
+  is GTK's own startup time (the same as on GNOME). Two things made it worse and are fixed. A new
+  `dbus-run-session` per app cost +0.4 s each and about 2.6 s when cold; the shell now runs one
+  session bus and warms the settings portal at startup. The shell also used to wait 400 ms for the
+  tiles to finish animating before starting the app; it now starts the app straight away. A launch
+  within about 2.5 s of the shell starting still takes about 2.3 s, while session services finish
+  starting. That doesn't matter on a phone, where the shell starts at boot.
+- A WP-style **splash** (app icon on the accent colour) turnstiles in straight away, so a tap always
+  responds instantly. The app replaces it once it has drawn.
+- **"App opens from the corner" glitch:** GTK restores its saved non-maximized state at startup, so
+  its first frame was its desktop-size window in the top-left corner. The shell now reveals an app
+  only once a frame fills the screen, with a 700 ms fallback for fixed-size apps.
 - About 250 lines of QML/C++ gave us a start screen, a live clock tile, app launch, turnstile in/out,
   and back/start buttons. That's the "simplest path to window animations" claim in DECISIONS 008
   holding up.
