@@ -22,10 +22,12 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
    ```bash
    sudo scripts/setup-build-disk.sh /dev/sdX --erase "<MODEL from lsblk>"
    ```
-3. Test the build container:
+3. Test the build container. Builds use two places (DECISIONS 015): `~/lumen-work` on the laptop
+   NVMe (fast, appears as `/work`) and `/mnt/lumen` (bulk, appears as `/bulk`):
    ```bash
-   LUMEN_WORK=/mnt/lumen scripts/build-shell.sh repo --version
+   scripts/build-shell.sh bash -c 'df -h /work /bulk'
    ```
+   - 2026-10-10: WD Scorpio Blue 250 GB in a USB 2 enclosure set up as `/mnt/lumen` ✅ (about 30 MB/s).
 
 ## 1. Prepare the phone (still stock) ⬜
 

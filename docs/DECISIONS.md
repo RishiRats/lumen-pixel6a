@@ -87,3 +87,9 @@ Desk research only. Nothing has been tested on the device yet.
 **Decision:** Stage 1 targets **`halium-16.0`** on the Android 16 vendor image, matching versions as Halium recommends. Pin this exact build (`CP1A.260405.005`) for kernel source, factory images and vendor blobs.
 **Supersedes:** 013's "keep Android 17, don't downgrade" plan.
 **Still applies:** never flash a bootloader older than `bluejay-16.4-14548185` (the Android 13 anti-rollback bump is still in force). Don't take Android 17 OTAs on this phone unless we deliberately move Lumen to a newer Halium.
+
+### 015 — Build storage split: laptop NVMe for active builds, external HDD for bulk (2026-10-10)
+**Decision:** The build container mounts two places. `/work` is `~/lumen-work` on the laptop NVMe: the tree currently being built, its build output and ccache. `/bulk` is `/mnt/lumen`, a 250 GB external HDD: factory images, `repo` mirrors and downloads, archived builds, and copies of partition backups.
+**Why:** The external disk is a 2.5" HDD in a USB 2 enclosure (about 30 MB/s, and it dropped out several times before settling), which is far too slow for compile I/O. The NVMe is fast but has only about 29 GB free, because Linux has a 92 GB partition next to Windows. Kernel work (about 20 GB) fits on the NVMe. For Halium, keep `.repo` (git history) on `/bulk` and only the checkout and `out/` on `/work`, and prune between builds.
+**Also:** the container runs with `--security-opt label=disable` rather than `:z` relabelling, because relabelling walks every file of huge source trees on each start.
+**Revisit:** a USB 3 SSD or a bigger Linux partition would remove the split.
