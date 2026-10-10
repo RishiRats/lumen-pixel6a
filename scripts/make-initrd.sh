@@ -59,28 +59,34 @@ s = open(path).read()
 old = '\ttell_kmsg "Finished loading kernel modules"\n\tsleep 1\n'
 if s.count(old) != 1:
     sys.exit("patch anchor not found exactly once in scripts/halium")
-s = s.replace(old, new + "\n")
-# Debug: 'lumen.reboot_after=<s>' warm-reboots (sysrq b) after <s> seconds,
-# whatever state boot is in. A warm reboot keeps pstore, so the next stock boot's
-# bugreport has this boot's kernel log in LAST KMSG. A long power-key reset
-# doesn't keep it.
-timer = '''\nmountroot() {
-	for x in $(cat /proc/cmdline); do
-		case $x in
-		lumen.reboot_after=*)
-			echo 1 > /proc/sys/kernel/sysrq
-			( sleep ${x#*=}; echo "initrd: lumen: reboot_after expired, warm reboot" > /dev/kmsg; echo b > /proc/sysrq-trigger ) &
-			tell_kmsg "lumen: warm reboot scheduled in ${x#*=}s"
-			;;
-		esac
-	done
-'''
-anchor = '\nmountroot() {\n'
-if s.count(anchor) != 1:
-    sys.exit("mountroot anchor not found exactly once in scripts/halium")
-open(path, "w").write(s.replace(anchor, timer))
+open(path, "w").write(s.replace(old, new + "\n"))
 PY
 sh -n "$work/ovl/scripts/halium" || die "patched scripts/halium has a syntax error"
+
+# Debug: 'lumen.reboot_after=<s>' warm-reboots (sysrq b) after <s> seconds,
+# whatever state boot is in. It runs as the first init-top script, so it also
+# covers hangs in udev/module loading. A warm reboot keeps pstore, so the next
+# stock boot's bugreport has this boot's kernel log in LAST KMSG (a long
+# power-key reset doesn't). Pair it with panic=10 for kernel panics.
+(cd "$work/src" && gzip -dc "$in" | cpio -id --quiet scripts/init-top/ORDER)
+mkdir -p "$work/ovl/scripts/init-top"
+cat > "$work/ovl/scripts/init-top/lumen-timer" <<'TIMER'
+#!/bin/sh
+[ "$1" = prereqs ] && exit 0
+for x in $(cat /proc/cmdline); do
+	case $x in
+	lumen.reboot_after=*)
+		echo 1 > /proc/sys/kernel/sysrq
+		( sleep "${x#*=}"; echo "initrd: lumen: reboot_after expired, warm reboot" > /dev/kmsg
+		  echo b > /proc/sysrq-trigger ) &
+		echo "initrd: lumen: warm reboot scheduled in ${x#*=}s" > /dev/kmsg
+		;;
+	esac
+done
+TIMER
+chmod 755 "$work/ovl/scripts/init-top/lumen-timer"
+{ printf '%s\n' '/scripts/init-top/lumen-timer "$@"' '[ -e /conf/param.conf ] && . /conf/param.conf'
+  cat "$work/src/scripts/init-top/ORDER"; } > "$work/ovl/scripts/init-top/ORDER"
 
 # The panic handler's USB rescue shell (telnet 192.168.2.15) uses RNDIS, which
 # GKI doesn't have (Google dropped it after device-side CVEs). Use NCM
