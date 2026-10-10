@@ -136,3 +136,18 @@ verified); (3) only then change the ramdisk again.
 
 **Process note:** never start a device test from an automated wait-for-fastboot loop: it races the
 user's button press (the phone booted with buttons still held and was forced back to fastboot).
+
+## RESOLVED (2026-10-10 22:18): it was wedged USB state, not a boot hang
+
+A cold boot (full power-off ~30 s, then power+voldown straight to fastboot) fixed it: the
+*unchanged* `boot-dbg4.img` brought the rescue shell up in 16 s (`18d1:d001`, DHCP, UDC
+configured). The same image had failed repeatedly since ~21:00.
+
+**Cause:** after flash/crash cycles the Tensor USB-C controller gets left in a state that a
+`fastboot boot` does not reset; only a real power-off clears it. Every "no rescue USB" failure
+after ~21:00 was this, NOT a kernel hang. The kernel and ramdisk were fine throughout.
+
+**Implication:** the real Lumen boot (`boot-run.img`) was likely never given a clean USB bring-up
+(it ran right after flashing). **Retest procedure: always cold-boot the phone before a USB test.**
+The b_sess 0->1 restart (commit 89d037d) stays as a belt-and-braces measure; the re-bind loop was
+correctly reverted.
