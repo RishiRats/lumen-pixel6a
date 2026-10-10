@@ -16,3 +16,24 @@ latter with our Halium 16 GSI (`halium/`). The HAL clients get fixed per service
 
 Extra modules our kernel needs that Android's loader skips (`pptp`, `ppp_mppe`, `l2tp_ppp`) go
 in `/lib/modules/$(uname -r)/` here (see `kernel/README.md`).
+
+## Building (all rootless)
+
+    scripts/make-initrd.sh ~/lumen-work/initrd/initrd.img-touch-arm64 ~/lumen-work/initrd/lumen-initrd.img
+    scripts/make-rootfs.sh ~/lumen-work/rootfs/lumen-rootfs.img            # Droidian + Halium 16 + SSH key + devtools + overlay
+    scripts/make-userdata.sh ~/lumen-work/rootfs/lumen-rootfs.img ~/lumen-work/userdata/userdata-sparse.img
+
+`overlay/` is copied into the rootfs as-is (owner root).
+
+## USB networking: NCM, not RNDIS
+GKI has no RNDIS (Google removed it after device-side CVEs), but Droidian's `hybris-usb` and
+Halium's initrd rescue shell only do RNDIS. So:
+- `overlay/usr/local/sbin/lumen-usb-net` (+ `lumen-usb-net.service`) brings up an **NCM**
+  gadget at **10.15.19.82**, with DHCP for the host (10.15.19.100–254, no gateway/DNS).
+  Droidian's `usb-tethering.service` is masked.
+- The initrd's panic rescue shell is switched to NCM by `scripts/make-initrd.sh`: on a failed
+  boot it serves **telnet at 192.168.2.15**.
+
+Log in: `ssh droidian@10.15.19.82` (key from `make-rootfs.sh`; Droidian's default password is
+`1234`, so change it). The first boot installs devtools (openssh-server) via `/system-update`,
+then reboots.

@@ -1,0 +1,58 @@
+#!/bin/bash
+# Lumen USB networking: an NCM gadget at 10.15.19.82 plus DHCP for the host.
+#
+# Droidian's hybris-usb (usb-tethering) only does RNDIS, which the GKI kernel
+# doesn't have (Google dropped it after device-side CVEs). NCM is the modern
+# replacement, supported natively by Linux, macOS and Windows 11. See
+# rootfs/README.md.
+set -euo pipefail
+
+GADGET=/sys/kernel/config/usb_gadget/lumen
+IP=10.15.19.82
+
+mountpoint -q /sys/kernel/config || mount -t configfs none /sys/kernel/config
+
+# The USB controller (dwc3, from vendor_boot) may still be probing.
+udc=""
+for _ in $(seq 100); do
+    for u in /sys/class/udc/*; do
+        [[ -e "$u" && "$u" != *dummy* ]] && { udc=$(basename "$u"); break; }
+    done
+    [[ -n "$udc" ]] && break
+    sleep 0.2
+done
+[[ -n "$udc" ]] || { echo "lumen-usb-net: no USB device controller" >&2; exit 1; }
+
+# Release the controller from any other gadget (e.g. one Android's init made).
+for f in /sys/kernel/config/usb_gadget/*/UDC; do
+    [[ "$f" == "$GADGET/UDC" ]] && continue
+    [[ "$(cat "$f" 2>/dev/null)" == "$udc" ]] && echo "" > "$f"
+done
+
+if [[ ! -d "$GADGET" ]]; then
+    serial=$(sed -n 's/.*androidboot.serialno=\([^ ]*\).*/\1/p' /proc/cmdline)
+    mkdir "$GADGET"
+    echo 0x1d6b > "$GADGET/idVendor"          # Linux Foundation
+    echo 0x0104 > "$GADGET/idProduct"         # multifunction composite gadget
+    mkdir "$GADGET/strings/0x409"
+    echo "Lumen"              > "$GADGET/strings/0x409/manufacturer"
+    echo "Lumen (Pixel 6a)"   > "$GADGET/strings/0x409/product"
+    echo "${serial:-lumen}"   > "$GADGET/strings/0x409/serialnumber"
+    mkdir "$GADGET/functions/ncm.usb0"
+    mkdir -p "$GADGET/configs/c.1/strings/0x409"
+    echo "NCM" > "$GADGET/configs/c.1/strings/0x409/configuration"
+    ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
+fi
+echo "$udc" > "$GADGET/UDC"
+
+ifname=$(cat "$GADGET/functions/ncm.usb0/ifname")
+ip addr flush dev "$ifname"
+ip addr add "$IP/24" dev "$ifname"
+ip link set "$ifname" up
+echo "lumen-usb-net: $ifname $IP on $udc"
+
+# DHCP only: no gateway, no DNS, so the host keeps its own internet.
+exec dnsmasq --keep-in-foreground --conf-file=/dev/null --port=0 \
+    --interface="$ifname" --bind-interfaces \
+    --dhcp-range=10.15.19.100,10.15.19.254,255.255.255.0,1h \
+    --dhcp-option=3 --dhcp-option=6 --dhcp-authoritative

@@ -56,6 +56,17 @@ open(path, "w").write(s.replace(old, new + "\n"))
 PY
 sh -n "$work/ovl/scripts/halium" || die "patched scripts/halium has a syntax error"
 
+# The panic handler's USB rescue shell (telnet 192.168.2.15) uses RNDIS, which
+# GKI doesn't have (Google dropped it after device-side CVEs). Use NCM
+# instead: its interface is usb0, which the script already falls back to.
+(cd "$work/src" && gzip -dc "$in" | cpio -id --quiet scripts/panic/telnet)
+mkdir -p "$work/ovl/scripts/panic"
+sed -e 's/rndis\.usb0/ncm.usb0/g' -e '/rndis_bam/d' \
+    "$work/src/scripts/panic/telnet" > "$work/ovl/scripts/panic/telnet"
+chmod 755 "$work/ovl/scripts/panic/telnet"
+grep -q 'ncm.usb0' "$work/ovl/scripts/panic/telnet" || die "NCM patch didn't apply"
+sh -n "$work/ovl/scripts/panic/telnet" || die "patched panic/telnet has a syntax error"
+
 (cd "$work/ovl" && find . -mindepth 1 | sort | cpio -o -H newc --owner=0:0 --quiet | gzip -9n) > "$work/overlay.cpio.gz"
 cat "$in" "$work/overlay.cpio.gz" > "$out"
-echo "$out: Halium initrd + overlay (wait for userdata up to ${WAIT_S}s)"
+echo "$out: Halium initrd + overlay (wait for userdata up to ${WAIT_S}s; NCM rescue shell)"
