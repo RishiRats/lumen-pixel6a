@@ -43,7 +43,17 @@ if [[ ! -d "$GADGET" ]]; then
     echo "NCM" > "$GADGET/configs/c.1/strings/0x409/configuration"
     ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
 fi
-echo "$udc" > "$GADGET/UDC"
+# Binding can race the USB-C controller switching the port to device mode, and
+# then the host never enumerates us (intermittent on the 6a). Re-bind until it
+# does.
+for _ in $(seq 20); do
+    echo "$udc" > "$GADGET/UDC"
+    sleep 3
+    [[ "$(cat "/sys/class/udc/$udc/state" 2>/dev/null)" == configured ]] && break
+    echo "lumen-usb-net: not enumerated ($(cat "/sys/class/udc/$udc/state" 2>/dev/null)), re-binding" >&2
+    echo "" > "$GADGET/UDC"
+    sleep 1
+done
 
 ifname=$(cat "$GADGET/functions/ncm.usb0/ifname")
 ip addr flush dev "$ifname"
