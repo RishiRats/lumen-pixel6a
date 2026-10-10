@@ -29,7 +29,8 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
 
 ## 1. Prepare the phone (still stock) ⬜
 
-1. Update to the **latest Android** (17 on this phone) via Settings → System → Software updates.
+1. The phone stays on **Android 16 `CP1A.260405.005`** (DECISIONS 014). Don't install Android 17
+   updates: turn off automatic system updates in Developer options.
    Never downgrade (rule 6: the bootloader anti-rollback counter).
 2. Settings → About phone → tap **Build number** 7 times to enable Developer options.
 3. Developer options → turn on **OEM unlocking** and **USB debugging**.
@@ -43,8 +44,8 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
    Expect `device: bluejay` and `flash locked: 1`, and note the **build id**: step 3 needs the
    matching factory image. Then `adb reboot bootloader` and run the script again; it should show
    `unlock ability: 1`.
-   - 2026-10-10: Android 17, build `CP41.260828.005.A6`, bootloader `bluejay-17.0-16191892`,
-     unlock ability 1 ✅
+   - 2026-10-10: unlock ability 1 ✅ (checked on Android 17). Now Android 16 `CP1A.260405.005`,
+     bootloader `bluejay-16.4-14548185`, locked/green.
 
 ## 2. Unlock the bootloader ⬜ — wipes the phone
 
@@ -61,7 +62,7 @@ Developer options and USB debugging back on. Check `scripts/device-info.sh`: it 
 The device-unique partitions are only readable as root. We **boot** a rooted image once rather
 than flashing it (rule 5), so the phone goes back to unrooted on the next reboot.
 
-1. Download the factory image for **exactly the build id** from step 1
+1. Download the factory image for **exactly the build id** from step 1 (`CP1A.260405.005`)
    (developers.google.com/android/images → "bluejay"). Unzip it and the inner `image-bluejay-*.zip`,
    and take `boot.img`.
    - The 6a launched with Android 12, so the ramdisk is in `boot.img` (no `init_boot`). Magisk's

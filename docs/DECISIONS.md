@@ -81,3 +81,9 @@ Desk research only. Nothing has been tested on the device yet.
 2. Try `halium-16.0` against the Android 17 vendor image and log what breaks.
 3. Ask the Halium/Droidian community about a `halium-17.0` branch. If none is coming, forward-porting the Halium patches to Android 17 becomes a Stage 1 task.
 **Supersedes:** the "target `halium-16.0`" line in 010.
+
+### 014 — Spare 6a downgraded to Android 16; target `halium-16.0` (2026-10-10)
+**What happened:** The maintainer downgraded the spare 6a from Android 17 to a stock Android 16 factory image themselves, against the caution in 013. It worked: the phone now reports Android 16, build `CP1A.260405.005`, bootloader `bluejay-16.4-14548185`, baseband `g5123b-145971-260109-B-14688209`, security patch 2026-04-05, locked and `verified boot: green`. So the 16→17 bootloader update did not raise the anti-rollback counter above 16.4.
+**Decision:** Stage 1 targets **`halium-16.0`** on the Android 16 vendor image, matching versions as Halium recommends. Pin this exact build (`CP1A.260405.005`) for kernel source, factory images and vendor blobs.
+**Supersedes:** 013's "keep Android 17, don't downgrade" plan.
+**Still applies:** never flash a bootloader older than `bluejay-16.4-14548185` (the Android 13 anti-rollback bump is still in force). Don't take Android 17 OTAs on this phone unless we deliberately move Lumen to a newer Halium.
