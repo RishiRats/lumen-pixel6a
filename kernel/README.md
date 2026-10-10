@@ -22,6 +22,16 @@ Test without flashing: `fastboot boot out/bluejay/dist/boot.img` (the 6a's boot.
 kernel-only, header v4; ramdisk and modules come from vendor_boot). If it fails, read the
 crashed boot's kernel log with `adb shell dumpsys dropbox --print SYSTEM_LAST_KMSG`.
 
+## ⚠️ Always stamp boot.img with stock's patch level first
+
+Kleaf stamps our `boot.img` AVB footer with `security_patch 2027-03-05`; stock is
+`2026-04-05`. Booting it (even via `fastboot boot`) lets KeyMint **upgrade the disk
+encryption keys** to the newer level. The next stock boot can't unlock userdata and lands in
+recovery ("Cannot load Android system"), and only a factory reset fixes it. **This, not Rescue
+Party, caused all three resets on 2026-10-10.** Before booting any kernel:
+
+    scripts/kernel-bootimg.sh out/bluejay/dist/boot.img ~/lumen-work/factory/stock-img/boot.img boot-safe.img
+
 ## Test-boot procedure (learned the hard way, 2026-10-10)
 
 A test kernel that breaks a service makes Android crash-loop it. Android's **Rescue Party**
