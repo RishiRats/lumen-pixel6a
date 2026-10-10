@@ -104,7 +104,8 @@ Create directories as stages need them — don't scaffold empty trees up front.
 ## 6. Current status
 
 - **Stage:** 1 — boot to a shell (started 2026-10-10). Stage 0 done: shell base chosen (DECISIONS 008), apps decided (011), research in 010.
-- **Device (spare 6a):** Android 16 `CP1A.260405.005`, bootloader **unlocked**, stock otherwise. Device-unique partitions **backed up and verified** 2026-10-10 (`~/lumen-backups/` + `/mnt/lumen/backups/`), so flashing is now allowed per rule 4, with per-command confirmation (rule 1). Factory image + Magisk-patched boot are kept in `/mnt/lumen/factory/`.
+- **Device (spare 6a):** Android 16 `CP1A.260405.005`, bootloader **unlocked**, stock otherwise. Device-unique partitions **backed up and verified** 2026-10-10 (`~/lumen-backups/` + `/mnt/lumen/backups/`), so flashing is now allowed per rule 4, with per-command confirmation (rule 1). Factory image + stock images are kept in `~/lumen-work/factory/` (the USB disk is unreliable).
+- **Kernel:** Lumen kernel builds (`scripts/kernel-build.sh`) and boots via `fastboot boot` with the phone's stock modules (304/313; Wi-Fi, BT, sensors OK). **Always stamp boot.img with stock's patch level** (`scripts/kernel-bootimg.sh`, done by the build script), or KeyMint locks userdata. See `kernel/README.md`.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1

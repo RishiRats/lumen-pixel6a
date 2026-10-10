@@ -73,6 +73,13 @@ History:
   (6 networks), Bluetooth on, NFC on, 36/36 sensors, display/touch fine, modem firmware up, no
   HAL crashes. This is the baseline: our kernel + Google's untouched modules. Build with
   `scripts/kernel-build.sh`.
+- **`kernel/lumen_defconfig` (systemd/Halium options, from LuneOS + SIG_PROTECT off) ✅,
+  2026-10-10:** `fastboot boot`; config live (`DEVTMPFS`, `FHANDLE`, `PID_NS`, `AUTOFS`, `VT`,
+  `PPP`, `/dev/ppp`). **304 modules:** the 6 made built-in, plus `l2tp_ppp`, `ppp_mppe`, `pptp`
+  (VPN add-ons that depend on the now-built-in PPP/L2TP core) don't load. Everything else does:
+  Wi-Fi (6 networks), BT, 36/36 sensors, 0 HAL crashes. Stock booted normally afterwards.
+  Open: the VPN add-ons (make them built-in too, or keep PPP modular), and `uname` shows
+  `-maybe-dirty` (cosmetic, scmversion).
 - Prior art compared: the maintainer's NetHunter kernel (same 6.1.145, on LineageOS 23.2) kept
   `MODULE_SIG_PROTECT=y` and flashed `boot` + `dtbo` + `vendor_dlkm` from one build. Our
   vendor_dlkm-only attempt (stock `dtbo`) hung, so if we ever ship our own modules, flash
