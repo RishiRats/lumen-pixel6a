@@ -8,26 +8,21 @@ Status key: ⬜ to do · ✅ done (tick them in this file as you go).
 
 ---
 
-## 0. Build storage — external SSD ⬜
+## 0. Build storage — external disk ⬜
 
 Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't work.
 
-1. Plug in the SSD and identify it. **Check the size and model carefully: formatting the wrong
-   disk destroys it.**
+1. Plug the disk **directly into a laptop USB 3 port** (spinning 2.5" drives can drop out on hubs or
+   USB 2 ports for lack of power). Identify it, checking the size and model carefully:
    ```bash
-   lsblk -o NAME,SIZE,MODEL,FSTYPE,MOUNTPOINTS
+   lsblk -o NAME,SIZE,MODEL,TRAN,FSTYPE,LABEL,MOUNTPOINTS
    ```
-2. Format it as ext4. Replace `sdX` with the SSD; this erases it.
+2. Erase it and set it up. The script only accepts a USB disk whose model you type exactly, then
+   formats it ext4, mounts it at `/mnt/lumen`, adds a `nofail` fstab entry and runs a speed test:
    ```bash
-   sudo mkfs.ext4 -L lumen /dev/sdX1
+   sudo scripts/setup-build-disk.sh /dev/sdX --erase "<MODEL from lsblk>"
    ```
-   (If the SSD has no partition yet, create one first: `sudo parted /dev/sdX -- mklabel gpt mkpart lumen ext4 1MiB 100%`.)
-3. Mount it and make it yours:
-   ```bash
-   sudo mkdir -p /mnt/lumen && sudo mount LABEL=lumen /mnt/lumen && sudo chown "$USER": /mnt/lumen
-   ```
-   For a permanent mount, add `LABEL=lumen /mnt/lumen ext4 defaults,noatime,nofail 0 2` to `/etc/fstab`.
-4. Test the build container:
+3. Test the build container:
    ```bash
    LUMEN_WORK=/mnt/lumen scripts/build-shell.sh repo --version
    ```
