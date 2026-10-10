@@ -48,15 +48,23 @@ part=$(lsblk -lnpo NAME,TYPE "$dev" | awk '$2 == "part" { print $1; exit }')
 # -m 0: no root-reserved blocks on a data-only disk.
 mkfs.ext4 -q -F -L "$LABEL" -m 0 "$part"
 
-mkdir -p "$MOUNTPOINT"
-mount "$part" "$MOUNTPOINT"
-chown "$SUDO_USER": "$MOUNTPOINT"
+# Make udev record the new label now. Otherwise systemd sees the fstab entry's
+# device (/dev/disk/by-label/lumen) as missing and unmounts /mnt/lumen right
+# after daemon-reload.
+udevadm trigger --settle "$part"
+[[ -e "/dev/disk/by-label/$LABEL" ]] || die "udev didn't pick up the '$LABEL' label"
 
 if ! grep -q "LABEL=$LABEL " /etc/fstab; then
     cp /etc/fstab "/etc/fstab.bak-lumen-$(date +%Y%m%d%H%M%S)"
     echo "LABEL=$LABEL $MOUNTPOINT ext4 defaults,noatime,nofail,x-systemd.device-timeout=10s 0 2" >> /etc/fstab
-    systemctl daemon-reload
 fi
+systemctl daemon-reload
+
+# Mount through fstab, after the reload, so systemd tracks it properly.
+mkdir -p "$MOUNTPOINT"
+mount "$MOUNTPOINT"
+findmnt -n "$MOUNTPOINT" >/dev/null || die "$MOUNTPOINT didn't stay mounted"
+chown "$SUDO_USER": "$MOUNTPOINT"
 
 echo "Write/read test (${TEST_MB} MB, bypassing the page cache)..."
 testfile="$MOUNTPOINT/.lumen-speedtest"
