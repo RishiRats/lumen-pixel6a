@@ -56,6 +56,16 @@ History:
   should also build `vendor_boot` from our tree (dist `initramfs.img` = our first-stage
   modules).
 
+- **6.1.145 + `MODULE_SIG_PROTECT` off (`kernel/lumen_test_defconfig`) ✅, 2026-10-10:**
+  `fastboot boot` only, nothing flashed. **313/313 stock modules load**. Wi-Fi scans
+  (6 networks), Bluetooth on, NFC on, 36/36 sensors, display/touch fine, modem firmware up, no
+  HAL crashes. This is the baseline: our kernel + Google's untouched modules. Build with
+  `scripts/kernel-build.sh`.
+- Prior art compared: the maintainer's NetHunter kernel (same 6.1.145, on LineageOS 23.2) kept
+  `MODULE_SIG_PROTECT=y` and flashed `boot` + `dtbo` + `vendor_dlkm` from one build. Our
+  vendor_dlkm-only attempt (stock `dtbo`) hung, so if we ever ship our own modules, flash
+  `dtbo` with them.
+
 ### Flashing notes
 - `fastboot` 37's `--disable-verity --disable-verification` failed on bluejay's vbmeta
   (`Failed to find AVB_MAGIC at offset: 0`). Instead, patch the flags field directly
