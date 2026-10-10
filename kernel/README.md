@@ -21,3 +21,24 @@ The tree's default build downloads Google's prebuilt GKI. We build the GKI from 
 Test without flashing: `fastboot boot out/bluejay/dist/boot.img` (the 6a's boot.img is
 kernel-only, header v4; ramdisk and modules come from vendor_boot). If it fails, read the
 crashed boot's kernel log with `adb shell dumpsys dropbox --print SYSTEM_LAST_KMSG`.
+
+## Test-boot procedure (learned the hard way, 2026-10-10)
+
+A test kernel that breaks a service makes Android crash-loop it. Android's **Rescue Party**
+then reboots into recovery ("Cannot load Android system… factory data reset"), and that state
+lives in `userdata`, so even the stock kernel kept landing there until a factory reset.
+To avoid it:
+1. On stock, first save a baseline: `adb shell cat /proc/modules | awk '{print $1}' | sort`
+   (stock loads **313** modules).
+2. Turn off things the test kernel may break (e.g. `cmd wifi set-wifi-enabled disabled`)
+   **while on stock**. Never change settings while running a test kernel.
+3. `fastboot boot` the test kernel, collect `/proc/modules`, `logcat -b kernel` and `uname -r`
+   within a minute or two, then `adb reboot` straight back to stock.
+4. Compare module lists. Missing modules = KMI/symbol problems.
+
+History:
+- 6.1.124 (branch default): panic at 10 s, `vh_sched: Unknown symbol` → pinned `aosp/` to the
+  phone's tag.
+- 6.1.145, trimmed GKI: boots Android, but only 256/313 modules load (no Wi-Fi). Wi-Fi HAL
+  crash-looped → Rescue Party → factory reset needed. Suspected cause: `trim` drops exports
+  that the phone's newer stock modules need → trying `--notrim`.
