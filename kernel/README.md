@@ -208,13 +208,38 @@ attempt after ~22:40 despite cold boots, 2 cables, both vbmetas, all userdata st
 cold-boot "fix" no longer helps -- so whatever shifted, it is now a reliable early-boot hang, not
 the earlier wedged-controller intermittency.
 
-**Next step (the real one): get a kernel log of the hang -- a BUILD task, not more booting.** Add
-**pstore/ramoops console** to the dbg kernel (reserved-mem ramoops region, `console=ramoops` or
-`ramoops.console_size`, plus `earlycon`) so a hang is written to a RAM area that survives a WARM
-reboot; then dump `/sys/fs/pstore/console-ramoops` on a following boot. This is step (2) from the
-earlier "Next" list, now on the critical path. Only after a log do we know what the kernel is
-hanging on. Do NOT keep re-booting dbg4 blind -- it is proven not to enumerate.
+### reboot_after capture FAILED -- the hang is a hard lock, not a soft wait (2026-10-10 ~23:40)
 
-**Device left in:** `userdata` + `metadata` erased/raw (test rootfs wiped; `userdata-sparse.img`
-still on disk to re-flash); `boot_a` = `boot-run.img`; `vbmeta_a` = STOCK vbmeta (restored this
-session).
+Tried the documented pstore capture: flashed STOCK `boot.img` to `boot_a` (so a warm reboot lands
+in a readable OS), then `fastboot boot boot-dbg4.img` (cmdline confirmed via strings:
+`lumen.shell lumen.reboot_after=90 loglevel=7 printk.devkmsg=on`). Let it sit **untouched**.
+
+**The 90 s timer never fired.** Phone stayed on the white Google logo past 3 min; no self-reboot,
+no re-enumeration (watched USB presence for 170 s: no change). `lumen.reboot_after` is a backgrounded
+`( sleep 90; echo c > sysrq-trigger )` in userspace -- for it to never fire, the hang must **freeze
+the scheduler itself**: a vendor-module **probe deadlocking with IRQs/scheduling stopped**, at or
+before the point the init-top timer would run. A soft wait would have let it fire.
+
+**Conclusion:** the earlier `reboot_after` capture plan is DEAD for this failure (a hard lock also
+kills the software path). Diagnosis refined from "device-side hang before USB" to **a hard lock in
+an early vendor-module probe** (before the USB gadget modules load, which is why USB never appears
+and why pstore-via-warm-reboot can't catch it).
+
+**Real next step (BUILD, next session) -- bisect the module load, don't chase logs:**
+rebuild a dbg boot image whose cmdline carries `modprobe.blacklist=<suspects>` (or a trimmed
+`modules.load`) and binary-search the vendor_boot module set. Each boot is a 1-bit result: reaches
+`18d1:d001` = culprit not in the skipped set; hangs = it is. ~log2(N) boots finds it, no serial
+needed. NOTE: `fastboot boot` can't append cmdline, so each test needs a repacked boot.img
+(mkbootimg --kernel Image.lz4 --ramdisk lumen-initrd.img --cmdline "..." + avbtool footer via
+`scripts/kernel-bootimg.sh`). The only alternative for an actual register-level log is the Tensor
+debug UART (hardware serial).
+
+**Open puzzle:** the dbg4 kernel Image and the device's vendor_boot modules are UNCHANGED since the
+19:36-22:18 working runs, yet it now hard-locks every time. Either a marginal/thermal/hardware state
+or a boot-time race that tipped from intermittent to reliable. The module bisect should still localize
+it even if the trigger is environmental.
+
+**Device left in (recoverable):** `boot_a` = STOCK boot, `vbmeta_a` = STOCK vbmeta, stock
+system/vendor intact -> **a normal power-on boots stock Android** (setup wizard; `userdata`+`metadata`
+wiped/raw). `userdata-sparse.img` + all `boot-*.img` variants still on disk under
+`~/lumen-work/out/lumen-boot/`.
