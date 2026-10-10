@@ -106,3 +106,9 @@ Desk research only. Nothing has been tested on the device yet.
 **Why:** it's a generic image built from Halium's `halium-16.0` manifest, used by Ubuntu Touch GSI ports and LuneOS's bluejay port. Building it ourselves would need about 150 GB and many hours, which the laptop can't do. Android 16 (SDK 36) matches our Android 16 vendor image.
 **Alternatives:** build `halium-16.0` from source on a bigger machine (only if we need patches the CI image lacks).
 **Risk:** the CI may prune old builds, so we keep a local copy of the pinned artifact.
+
+### 018 — Debian rootfs: start from Droidian's API 33 rootfs, upgrade HAL clients per service (2026-10-10)
+**Finding:** Droidian (Debian trixie based) ships adaptations up to API 33 only (no 34–36), confirmed in its package archive. The API level selects just the Android HAL client packages (radio via `ofono-binder-plugin`, Bluetooth via `bluebinder`, audio via PulseAudio droid modules, quirks) plus a packaged GSI. `libhybris` itself is one generic package.
+**Decision:** For Stage 1, use Droidian's stable prebuilt `phosh-phone-rootfs-api33-arm64` (release 101.20251130, pinned by sha256 in `rootfs/README.md`), replacing its GSI with our Halium 16 GSI (017). In Stage 2, check each HAL client against the 6a's Android 16 HALs and upgrade or patch as needed (radio/calls/SMS first, then audio, Bluetooth). Later, build our own rootfs with Droidian's debos recipes (`droidian-releng/rootfs-templates`) once we customise it.
+**Why:** Stage 1's goal (boot + SSH over USB) doesn't depend on any HAL client. A prebuilt rootfs gets us there fastest, and Droidian already solved the Debian side of Halium.
+**Alternatives:** plain Debian + Halium's libhybris from scratch (more work, no telephony integration); Ubuntu Touch rootfs (not Debian, different shell stack).
