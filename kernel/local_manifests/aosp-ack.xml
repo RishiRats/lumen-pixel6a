@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Pin the common kernel (aosp/) to the exact GKI release the 6a runs:
+  6.1.145-android14-11-gfa1d6308d1fe-ab14691759 = android14-6.1-2025-09_r22.
+  The branch default (6.1.124) is older than the phone's vendor modules, which
+  then fail to load (missing KMI symbols) and the kernel panics (2026-10-10).
+-->
+<manifest>
+  <remove-project name="kernel/common" />
+  <project name="kernel/common" path="aosp" remote="aosp"
+           revision="refs/tags/android14-6.1-2025-09_r22" groups="partner" />
+</manifest>

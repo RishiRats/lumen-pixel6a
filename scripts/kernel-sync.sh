@@ -35,6 +35,10 @@ else
     repo init -u "$MANIFEST_URL" -b "$BRANCH" --depth=1 --no-clone-bundle
 fi
 
+# Our overrides (e.g. aosp/ pinned to the GKI release the phone runs).
+mkdir -p .repo/local_manifests
+cp /lumen/kernel/local_manifests/*.xml .repo/local_manifests/
+
 repo sync -c --no-tags --no-clone-bundle --optimized-fetch -j"$(nproc)"
 
 # Record exactly what we got. /lumen is read-only in the container, so print it
