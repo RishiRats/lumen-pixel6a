@@ -151,3 +151,41 @@ after ~21:00 was this, NOT a kernel hang. The kernel and ramdisk were fine throu
 (it ran right after flashing). **Retest procedure: always cold-boot the phone before a USB test.**
 The b_sess 0->1 restart (commit 89d037d) stays as a belt-and-braces measure; the re-bind loop was
 correctly reverted.
+
+## REGRESSION (2026-10-10 ~22:30-23:06): dbg4 stopped enumerating after the full Lumen flash
+
+Resumed the interrupted flash (OOM-killed mid-run earlier): `vbmeta-verity-off.img` ->
+`boot-run.img` (boot_a) -> `erase metadata` -> `userdata-sparse.img`. **All flashed cleanly, first
+try** (userdata ~117 s, no retries). Device-unique partitions and bootloader untouched and intact
+throughout (`version-bootloader bluejay-16.4-14548185`, unlocked, slot a).
+
+**Symptom:** after this flash, `boot-run.img` cold-boots to a **dark** Google logo and never
+enumerates USB. Fell back to `boot-dbg4.img` (the image that worked at 22:18) and **it no longer
+enumerates `18d1:d001` either**, under every variation tried:
+- real cold boot (full power-off ~30 s) -- still dead
+- `fastboot erase userdata` + `erase metadata`, then boot dbg4 -- still dead
+- minimal fastboot churn (single `fastboot boot`, no getvar/erase first) -- still dead
+- cable unplug/replug after the kernel is up -- still dead
+
+**Ruled out this session:**
+- *Cable/port* -- flashed 3.9 GB userdata + dozens of fastboot commands over the same cable/port;
+  fastboot USB is solid. Not a physical-link problem.
+- *Our rootfs / userdata* -- erased, dbg4 still dead. Not userdata.
+- *Fastboot churn re-wedging the controller* -- single-command boot still dead.
+- *Controller wedge* -- survived genuine cold boots (the 22:18 fix does not help now).
+
+**New clue:** the minimal-churn `fastboot boot` showed a **white** Google splash; every failing
+attempt before (churned boots, and `boot-run`) showed a **dark** Google screen. White = normal
+kernel handoff; dark = stalled/early-fail. Boot *path* differs but USB is absent either way.
+
+**Prime suspect (untested):** the one persistent on-device change from the working 22:18 state that
+was NOT reverted is the **`vbmeta-verity-off.img` flash** to `vbmeta_a`. At 22:18 vbmeta was in its
+prior (likely stock) state. **Next session, first step:** restore stock vbmeta (from
+`~/lumen-work/factory/`), cold-boot, and re-run the minimal-churn `fastboot boot boot-dbg4.img`. If
+dbg4 enumerates again, `vbmeta-verity-off` is the culprit and needs rebuilding.
+
+**Still blocked:** no way to capture the phone's own boot console without USB (pstore read needs a
+working rescue shell = circular). Getting any device-side log is the key unlock.
+
+**Device left in:** `userdata` + `metadata` erased (our test rootfs wiped; `userdata-sparse.img`
+still on disk to re-flash); `boot_a` = `boot-run.img`; `vbmeta_a` = `vbmeta-verity-off.img`.
