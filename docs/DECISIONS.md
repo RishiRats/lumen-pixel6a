@@ -100,3 +100,9 @@ Desk research only. Nothing has been tested on the device yet.
 **Decision:** Build **only the kernel** (GKI from source at the ACK tag matching the phone), adding Lumen config through a Kleaf `--defconfig_fragment` (`kernel/*_defconfig`, `scripts/kernel-build.sh`). Keep the phone's **stock `vendor_boot`/`vendor_dlkm` modules untouched**. To make that work, turn off `MODULE_SIG_PROTECT` (a loader policy, not part of the KMI). Every config change must keep the KMI intact: LuneOS reports that `SYSVIPC`, `FANOTIFY` and `NET_L3_MASTER_DEV` make 203/203 stock modules fail, so those stay off unless handled another way.
 **Why:** kernel-only changes can be tested with `fastboot boot` (nothing flashed), and the hardware drivers stay Google's, the same blobs Halium needs anyway.
 **Alternatives:** rebuild and flash all modules (`vendor_boot` + `vendor_dlkm`). That's more control and more breakage, and it's what hung the phone. Kept only as a fallback; `scripts/make-vendor-dlkm.sh` stays for that.
+
+### 017 — Use the UBports CI Halium 16 GSI, don't build Halium (2026-10-10)
+**Decision:** Use the prebuilt Halium 16 arm64 GSI (`android-rootfs.img`) from UBports' Jenkins (`generic_arm64/halium-16.0`), pinned to build #98 by sha256 and source list (`halium/README.md`).
+**Why:** it's a generic image built from Halium's `halium-16.0` manifest, used by Ubuntu Touch GSI ports and LuneOS's bluejay port. Building it ourselves would need about 150 GB and many hours, which the laptop can't do. Android 16 (SDK 36) matches our Android 16 vendor image.
+**Alternatives:** build `halium-16.0` from source on a bigger machine (only if we need patches the CI image lacks).
+**Risk:** the CI may prune old builds, so we keep a local copy of the pinned artifact.
