@@ -1,0 +1,83 @@
+# Lumen kernel fragment for the bluejay GKI (android14-6.1), applied with Kleaf's
+# --defconfig_fragment by scripts/kernel-build.sh. All additions are built-in
+# (=y): Kleaf's GKI module list is curated, new =m modules fail the build.
+#
+# Rule: the phone's STOCK vendor_boot/vendor_dlkm modules must keep loading
+# (MODVERSIONS CRCs). Test every change with `fastboot boot` and expect 313/313
+# modules (minus any made built-in below). See kernel/README.md, DECISIONS 016.
+
+# --- Lumen: let the phone's Google-signed GKI modules load (DECISIONS 016) ---
+# A self-built GKI rejects them under MODULE_SIG_PROTECT (different signing key).
+# Loader policy only, not part of the KMI.
+# CONFIG_MODULE_SIG_PROTECT is not set
+
+# --- From LuneOS luneos-bootimg-bluejay (GPL-2.0), luneos_defconfig ---
+# https://github.com/achunt2143/luneos-bootimg-bluejay (fork of Herrie82's).
+# Derived there from mer-kernel-check against the stock bluejay 6.1.145 config.
+# KMI-POISON (never enable here: every stock module then fails CRC checks):
+#   CONFIG_SYSVIPC, CONFIG_FANOTIFY, CONFIG_NET_L3_MASTER_DEV
+#   -> no SysV IPC on Lumen: avoid Qt QSharedMemory/QSystemSemaphore in the shell.
+# systemd / udev hard requirements
+CONFIG_DEVTMPFS=y
+CONFIG_DEVTMPFS_MOUNT=y
+CONFIG_FHANDLE=y
+CONFIG_TMPFS_XATTR=y
+CONFIG_TMPFS_POSIX_ACL=y
+CONFIG_AUTOFS_FS=y
+
+# Namespaces for the LXC android container. PID_NS verified KMI-clean.
+#
+# KMI-POISON LIST — verified 26 Aug 2026 against the bp4a factory modules:
+# enabling any of these changes genksyms CRCs of thousands of exported
+# symbols, and every stock vendor module then refuses to load (MODVERSIONS):
+#   CONFIG_SYSVIPC   (adds sysvsem/sysvshm to task_struct; IPC_NS goes with it)
+#   CONFIG_FANOTIFY  (fsnotify structs in the inode closure)
+#   CONFIG_NET_L3_MASTER_DEV (l3mdev_ops member in net_device)
+# They stay OFF for the Tier A (stock vendor modules) kernel. Userland impact:
+# no SysV IPC (watch Qt QSharedMemory/QSystemSemaphore), no fanotify, no VRF.
+# If something hard-requires them: rebuild all google-modules (option B).
+CONFIG_PID_NS=y
+CONFIG_CHECKPOINT_RESTORE=y
+
+# usermode helper must work for request_module() autoloading
+# (stock sets STATIC_USERMODEHELPER=y with empty path = UMH disabled)
+# CONFIG_STATIC_USERMODEHELPER is not set
+
+# virtual terminal (mer requirement; debugging aid)
+CONFIG_VT=y
+
+# quota over netlink (quotad/systemd)
+CONFIG_QUOTA_NETLINK_INTERFACE=y
+
+# connman / ofono / IPSec / tethering networking bits
+CONFIG_INET_AH=y
+CONFIG_INET_IPCOMP=y
+CONFIG_INET6_AH=y
+CONFIG_INET6_IPCOMP=y
+CONFIG_NF_LOG_SYSLOG=y
+CONFIG_IP_NF_MATCH_AH=y
+CONFIG_IP_NF_MATCH_RPFILTER=y
+CONFIG_IP6_NF_MATCH_RPFILTER=y
+CONFIG_NETFILTER_XT_MATCH_RECENT=y
+CONFIG_NETFILTER_XT_MATCH_SCTP=y
+CONFIG_NETFILTER_NETLINK_ACCT=y
+CONFIG_NETFILTER_XT_MATCH_NFACCT=y
+
+# PPP stack (ofono dialup / DUN)
+CONFIG_PPP=y
+CONFIG_PPP_ASYNC=y
+CONFIG_PPP_SYNC_TTY=y
+CONFIG_PPP_FILTER=y
+CONFIG_PPP_MULTILINK=y
+CONFIG_PPP_DEFLATE=y
+CONFIG_PPP_BSDCOMP=y
+CONFIG_PPPOE=y
+
+# L2TP (VPN)
+CONFIG_L2TP=y
+CONFIG_L2TP_V3=y
+CONFIG_L2TP_IP=y
+
+# hotplug events -> mdev in the initramfs (mer: path must default empty)
+CONFIG_UEVENT_HELPER=y
+CONFIG_UEVENT_HELPER_PATH=""
