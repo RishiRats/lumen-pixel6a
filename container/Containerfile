@@ -1,0 +1,31 @@
+# Lumen build environment: kernel (Kleaf/Bazel) and Halium (AOSP-style) builds.
+# Reproducible and independent of the Fedora host (CLAUDE.md §4).
+#
+# Build:  podman build -t lumen-build container/
+# Enter:  scripts/build-shell.sh
+#
+# Base pinned by digest (debian:bookworm as pulled 2026-10-10). To update, pull
+# the new tag, check `podman image inspect --format '{{.Digest}}'`, and bump here.
+FROM docker.io/library/debian:bookworm@sha256:bc49dc1918ee1a47a93e65b5e4676e8680fb754b133197b92ca52bfe6731d5f0
+
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8
+
+# AOSP's documented host packages (Halium builds on AOSP), plus kernel tooling.
+# Compilers come from the trees' own prebuilts (Clang in Kleaf/AOSP), not from here.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        bc bison build-essential ca-certificates ccache cpio curl file flex \
+        fontconfig git git-lfs gnupg kmod libelf-dev libncurses-dev libssl-dev \
+        libxml2-utils lz4 openssh-client procps python-is-python3 python3 \
+        rsync shellcheck unzip xsltproc xz-utils zip zlib1g-dev zstd \
+    && rm -rf /var/lib/apt/lists/*
+
+# Google's `repo` launcher. It fetches its own pinned version per checkout
+# (`repo init --repo-rev`), so the launcher itself just needs to exist.
+RUN curl -fsSL https://storage.googleapis.com/git-repo-downloads/repo -o /usr/local/bin/repo \
+    && chmod 755 /usr/local/bin/repo
+
+# Builds run as an unprivileged user; podman's --userns=keep-id maps it to you.
+RUN useradd --create-home --shell /bin/bash builder
+USER builder
+WORKDIR /work
+CMD ["bash"]

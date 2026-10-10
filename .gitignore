@@ -12,3 +12,7 @@ secrets/
 out/
 *.img
 *.img.xz
+
+# Device partition backups contain IMEI/radio data: never commit
+lumen-backups/
+*.img.sha256

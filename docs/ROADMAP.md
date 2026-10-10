@@ -13,6 +13,7 @@ Each stage ends in something that works on the device. Don't start a stage until
 **Exit:** gap list written (waived by DECISIONS 011); open questions answered in `DECISIONS.md`; shell base chosen.
 
 ## Stage 1 — Boot to a shell
+Step-by-step runbook: `docs/BRINGUP.md`.
 - Back up device-unique partitions (`persist`, `efs`, `modem` and related) to the build host. **Do this before any flashing.**
 - Set up the build container on the Fedora host.
 - Build the bluejay kernel with Halium-required configs.
