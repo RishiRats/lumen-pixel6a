@@ -2,7 +2,7 @@
 # ERASE an external USB disk and set it up as Lumen's build storage:
 # one ext4 partition labelled "lumen", mounted at /mnt/lumen, owned by you,
 # with an fstab entry (nofail, so boot doesn't hang when it's unplugged).
-# Finishes with a write/read test to catch flaky USB power or cables.
+# Finishes with a short write/read test (512 MB) to catch flaky USB power or cables.
 #
 # Usage: sudo scripts/setup-build-disk.sh /dev/sdX --erase "<MODEL>"
 #   <MODEL> must match `lsblk -dno MODEL /dev/sdX` exactly: a deliberate
@@ -11,7 +11,7 @@ set -euo pipefail
 
 MOUNTPOINT="/mnt/lumen"
 LABEL="lumen"
-TEST_MB=2048
+TEST_MB=512   # ~15 s of sustained I/O on USB 2: enough to expose power dropouts
 
 die() { echo "error: $*" >&2; exit 1; }
 
