@@ -43,6 +43,13 @@ patch=$(cat <<EOF
 	else
 		tell_kmsg "lumen: userdata did not appear within ${WAIT_S}s"
 	fi
+	# Debug: 'lumen.shell' on the kernel cmdline stops here (drivers loaded,
+	# USB available) and opens the NCM rescue shell: telnet 192.168.2.15.
+	# Writing 'continue' to /init-ctl/stdin resumes the normal boot.
+	if grep -qw lumen.shell /proc/cmdline; then
+		tell_kmsg "lumen: lumen.shell requested, opening rescue shell"
+		panic "lumen.shell requested"
+	fi
 EOF
 )
 python3 - "$work/ovl/scripts/halium" "$patch" <<'PY'
