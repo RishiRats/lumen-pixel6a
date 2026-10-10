@@ -76,9 +76,18 @@ t2=$(date +%s.%N)
 rm -f "$testfile"
 awk -v mb="$TEST_MB" -v a="$t0" -v b="$t1" -v c="$t2" \
     'BEGIN { printf "  write %.0f MB/s, read %.0f MB/s\n", mb / (b - a), mb / (c - b) }'
+echo "  (ext4 initialises the new filesystem in the background for a few minutes"
+echo "   after formatting, so these numbers are lower than the disk's real speed.)"
+speed=$(cat "/sys/bus/usb/devices/${usbdev:-none}/speed" 2>/dev/null || echo "?")
+if [[ "$speed" == "480" ]]; then
+    echo "  Note: the disk is on a USB 2.0 port (480 Mbit/s). Use a USB 3 port if it supports it."
+fi
 
+# Only this disk's own USB device counts (a phone replugged meanwhile must not).
 disk=$(basename "$dev")
-if journalctl -k --since "$started" --no-pager | grep -qE "USB disconnect|I/O error.*$disk|device offline"; then
+usbdev=$(readlink -f "/sys/block/$disk" | grep -oE '/[0-9]+-[0-9.]+/' | head -n1 | tr -d /)
+if journalctl -k --since "$started" --no-pager \
+        | grep -qE "usb ${usbdev:-none}: USB disconnect|I/O error, dev $disk|device offline error, dev $disk"; then
     echo "WARNING: the disk disconnected or errored during setup. Power/cable problem:"
     echo "  use a laptop USB 3 port directly (no hub), a Y-cable or powered enclosure."
     exit 3
