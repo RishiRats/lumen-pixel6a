@@ -60,3 +60,8 @@ Desk research only. Nothing has been tested on the device yet.
 - **Bootloader anti-rollback:** the Android 13 update raised the 6a's bootloader anti-rollback counter. Flashing an older bootloader can hard-brick the device. We pin to the current Android 16 vendor/bootloader rather than downgrading. Added as device-safety rule 6 in CLAUDE.md.
 - **Custom AVB key:** Pixels support `avb_custom_key`, and other custom OSes relock with it (the boot warning changes from orange to yellow). Relocking wipes data. Verifying a Halium/Debian image signed with our key is untested and stays a Stage 6 experiment.
 - **Compositor on libhybris:** Qt Wayland compositors run on libhybris in Sailfish OS (Lipstick) and AsteroidOS through `qt5-qpa-hwcomposer-plugin`. Mir runs on it in Lomiri. Both bases have precedent, so the choice comes down to the nested spike. Note that the precedents are Qt 5, while the spike uses Qt 6: check for a Qt 6 hwcomposer QPA plugin or port one.
+
+### 011 — Default apps: GNOME mobile apps + Flathub; gap-list week skipped (2026-10-10)
+**Decision:** Ship the GNOME mobile-friendly apps as defaults (Calls, Chats, Contacts, Clocks, Maps, Web, Camera, etc. — see ARCHITECTURE.md → Apps) with GNOME Software + Flathub as the app store. Skip the Stage 0 "one week on web apps" gap-list exercise.
+**Why:** The maintainer is happy with the GNOME app set and the Flathub store, and doesn't need to validate a daily-app gap before building. This meets the Stage 0 gap-list exit criterion by decision instead of by trial.
+**Revisit:** In Stage 4, if a daily app turns out to have no workable replacement.

@@ -10,7 +10,7 @@ Each stage ends in something that works on the device. Don't start a stage until
 - Resolve the open questions in `CLAUDE.md` §7.
 - **Shell spike (on the Fedora laptop, nested):** build a throwaway prototype with Qt Wayland Compositor — a start screen with a few tiles, launching one real app (e.g. a terminal) with a turnstile animation. If time allows, try the same idea with Mir. Pick the base and record it in DECISIONS 008.
 
-**Exit:** gap list written; open questions answered in `DECISIONS.md`; shell base chosen.
+**Exit:** gap list written (waived by DECISIONS 011); open questions answered in `DECISIONS.md`; shell base chosen.
 
 ## Stage 1 — Boot to a shell
 - Back up device-unique partitions (`persist`, `efs`, `modem` and related) to the build host. **Do this before any flashing.**
