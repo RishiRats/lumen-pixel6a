@@ -37,7 +37,8 @@ if (( adb_count == 1 )); then
     echo "slot:               $(prop ro.boot.slot_suffix)"
     echo "flash locked:       $(prop ro.boot.flash.locked)   (1 = locked)"
     echo "verified boot:      $(prop ro.boot.verifiedbootstate)   (green = stock + locked)"
-    echo "OEM unlock allowed: $(prop sys.oem_unlock_allowed)   (1 = toggle on in Developer options)"
+    # Android 17 no longer exposes the OEM-unlocking toggle as a property; the
+    # bootloader reports it (fastboot mode: "unlock ability").
     if adb shell 'command -v su' >/dev/null 2>&1; then
         echo "root (su):          available"
     else
@@ -52,6 +53,8 @@ else
     echo "baseband:           $(var version-baseband)"
     echo "current slot:       $(var current-slot)"
     echo "unlocked:           $(var unlocked)"
+    ability=$(fastboot flashing get_unlock_ability 2>&1 | awk -F': ' '/get_unlock_ability/ { print $2; exit }')
+    echo "unlock ability:     ${ability:-?}   (1 = OEM unlocking allowed)"
     echo "secure:             $(var secure)"
 fi
 

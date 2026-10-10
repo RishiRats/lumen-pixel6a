@@ -29,7 +29,7 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
 
 ## 1. Prepare the phone (still stock) ⬜
 
-1. Update to the **latest Android 16** via Settings → System → Software updates.
+1. Update to the **latest Android** (17 on this phone) via Settings → System → Software updates.
    Never downgrade (rule 6: the bootloader anti-rollback counter).
 2. Settings → About phone → tap **Build number** 7 times to enable Developer options.
 3. Developer options → turn on **OEM unlocking** and **USB debugging**.
@@ -40,8 +40,11 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
    ```bash
    scripts/device-info.sh
    ```
-   Expect `device: bluejay`, `flash locked: 1`, `OEM unlock allowed: 1`. Note the **build id**,
-   because step 3 needs the matching factory image.
+   Expect `device: bluejay` and `flash locked: 1`, and note the **build id**: step 3 needs the
+   matching factory image. Then `adb reboot bootloader` and run the script again; it should show
+   `unlock ability: 1`.
+   - 2026-10-10: Android 17, build `CP41.260828.005.A6`, bootloader `bluejay-17.0-16191892`,
+     unlock ability 1 ✅
 
 ## 2. Unlock the bootloader ⬜ — wipes the phone
 

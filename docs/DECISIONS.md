@@ -72,3 +72,12 @@ Desk research only. Nothing has been tested on the device yet.
 **Why:** The maintainer asked for gestures and a recents view. Using `.desktop` files means every installed app (native or Flatpak) appears with no per-app work. Hiding window buttons makes desktop-capable GTK apps look like phone apps.
 **Known gap:** Linux apps have no system "back" API. Back is sent as Alt+Left, which libadwaita navigation views, Kirigami page stacks and browsers handle, and other apps ignore.
 **Alternatives:** WP-style hardware-like back/start/search button bar (the first spike had this; dropped in favour of gestures).
+
+### 013 — The 6a runs Android 17: Halium/vendor version gap (2026-10-10)
+**Finding:** The spare 6a reports Android 17 (build `CP41.260828.005.A6`, bootloader `bluejay-17.0-16191892`, security patch 2026-07-05), not Android 16 as assumed in 010. Halium's newest branch is still `halium-16.0`. The phone is stock, locked, and `get_unlock_ability: 1` (unlockable).
+**Why it matters:** Treble guarantees that a *newer* system image runs on an *older* vendor image, not the reverse. A Halium 16 system on an Android 17 vendor image is unsupported, though it may work, since HALs are versioned AIDL interfaces.
+**Decision:** Keep the Android 17 vendor image and **do not downgrade**. Going back to Android 16 means flashing an older bootloader, and whether the 16→17 update raised the anti-rollback counter is unknown (device-safety rule 6). Plan:
+1. Kernel work first: build the stock Android 17 bluejay kernel, then add the Halium config fragments. This doesn't depend on the Halium system version.
+2. Try `halium-16.0` against the Android 17 vendor image and log what breaks.
+3. Ask the Halium/Droidian community about a `halium-17.0` branch. If none is coming, forward-porting the Halium patches to Android 17 becomes a Stage 1 task.
+**Supersedes:** the "target `halium-16.0`" line in 010.
