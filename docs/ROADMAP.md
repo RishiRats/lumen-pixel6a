@@ -4,7 +4,7 @@ Each stage ends in something that works on the device. Don't start a stage until
 
 ---
 
-## Stage 0 — Validate the idea (no OS work)
+## Stage 0 — Validate the idea (no OS work) — ✅ done 2026-10-10
 - Spend one week on the current phone using only web apps and Linux-available alternatives for daily apps.
 - List the top 10 daily apps and classify each: **native exists / web works / Matrix bridge / no realistic option**.
 - Resolve the open questions in `CLAUDE.md` §7.

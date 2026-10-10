@@ -29,7 +29,7 @@ A **lightweight, security-focused Linux phone OS for the Google Pixel 6a** (code
 | Kernel | Pixel 6a Android vendor kernel (downstream), with Halium-required configs |
 | Hardware bridge | Halium + libhybris (vendor blobs run in a minimal Android container) |
 | Base system | Debian, built with Droidian tooling / device-port template |
-| Shell + compositor | **Full custom Metro-style shell** in Qt/QML, acting as the Wayland compositor (Qt Wayland Compositor; Mir evaluated as alternative — see DECISIONS 008) |
+| Shell + compositor | **Full custom tile-UI shell** in Qt 6/QML on **Qt Wayland Compositor**, acting as the Wayland compositor (Mir is the fallback — see DECISIONS 008) |
 | Bring-up shell (temporary) | Stock Phoc + Phosh, used only to validate hardware in Stage 2; replaced by the custom shell in Stage 5 |
 | On-screen keyboard | Qt Virtual Keyboard inside the shell, or Squeekboard if the compositor supports the needed input-method protocols (decide during shell build) |
 | Updates | OSTree immutable root (atomic, rollback) |
@@ -103,7 +103,7 @@ Create directories as stages need them — don't scaffold empty trees up front.
 
 ## 6. Current status
 
-- **Stage:** 0 / pre-Stage 1 (planning; nothing booting yet).
+- **Stage:** 1 — boot to a shell (started 2026-10-10). Stage 0 done: shell base chosen (DECISIONS 008), apps decided (011), research in 010.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1
@@ -114,5 +114,5 @@ Findings are recorded in `docs/DECISIONS.md` 010.
 - [x] Existing Halium/Droidian/Ubuntu Touch work for Tensor (`gs101`) → **none found.** Lumen would be the first Halium port for a Tensor device.
 - [ ] Whether custom AVB keys can verify a non-Android boot image on the 6a → `avb_custom_key` is supported (other custom OSes relock with it). Signing a Halium/Debian image is untested; this stays a Stage 6 on-device experiment.
 - [ ] Whether the NFC HAL works through Halium → can only be tested on device (Stage 2+).
-- [ ] Shell compositor base: Qt Wayland Compositor vs Mir → decide with the nested spike on the laptop (ROADMAP Stage 0).
+- [x] Shell compositor base → **Qt Wayland Compositor**, confirmed by the nested spike (DECISIONS 008).
 - [x] Whether the Halium/libhybris GPU stack works with the compositor → **precedent exists for both:** Sailfish OS (Lipstick) and AsteroidOS run Qt Wayland compositors on libhybris via `qt5-qpa-hwcomposer-plugin`; Lomiri runs Mir on libhybris. Confirm on the 6a in Stage 5a.
