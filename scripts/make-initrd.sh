@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Build Lumen's boot ramdisk: Halium's prebuilt initrd plus a small overlay.
+#
+# Halium's initramfs (dynparts-lvm release) already loads the GKI vendor_boot
+# modules (modules.load via kmod modprobe, which also applies module.param=
+# options from /proc/cmdline). It then sleeps only 1 s before looking up
+# userdata once. On the Pixel 6a the UFS driver (ufs-exynos-gs, a vendor_boot
+# module) probes asynchronously, so we wait for the userdata partition
+# instead, as LuneOS's bluejay port does.
+#
+# Overlay, not repack: a second gzip'd cpio appended to the original. The
+# kernel unpacks both, later entries win, and the prebuilt stays byte-identical.
+#
+# Usage: scripts/make-initrd.sh <initrd.img-touch-arm64> <out.img>
+set -euo pipefail
+
+SHA256=a3879f0c87acd4626c2a3673d20dd0e8c38005eb7bae7b370e3750bc3dde420a   # dynparts-lvm, 2026-07-13
+WAIT_S=20
+
+die() { echo "error: $*" >&2; exit 1; }
+[[ $# -eq 2 ]] || die "usage: $0 <initrd.img-touch-arm64> <out.img>"
+in=$1 out=$2
+echo "$SHA256  $in" | sha256sum -c --quiet || die "$in is not the pinned Halium initrd"
+
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+mkdir -p "$work/src" "$work/ovl/scripts"
+(cd "$work/src" && gzip -dc "$in" | cpio -id --quiet scripts/halium)
+
+# Replace the fixed 1 s sleep after module loading with a bounded wait.
+cp "$work/src/scripts/halium" "$work/ovl/scripts/halium"
+patch=$(cat <<EOF
+	tell_kmsg "Finished loading kernel modules"
+	# Lumen: UFS probes asynchronously on Tensor; wait for userdata (max ${WAIT_S}s).
+	i=0
+	while [ \$i -lt $((WAIT_S * 5)) ]; do
+		[ -e /dev/disk/by-partlabel/userdata ] && break
+		udevadm settle --timeout=1 2>/dev/null || sleep 0.2
+		i=\$((i + 1))
+	done
+	if [ -e /dev/disk/by-partlabel/userdata ]; then
+		tell_kmsg "lumen: userdata appeared after ~\$((i / 5))s"
+	else
+		tell_kmsg "lumen: userdata did not appear within ${WAIT_S}s"
+	fi
+EOF
+)
+python3 - "$work/ovl/scripts/halium" "$patch" <<'PY'
+import sys
+path, new = sys.argv[1], sys.argv[2]
+s = open(path).read()
+old = '\ttell_kmsg "Finished loading kernel modules"\n\tsleep 1\n'
+if s.count(old) != 1:
+    sys.exit("patch anchor not found exactly once in scripts/halium")
+open(path, "w").write(s.replace(old, new + "\n"))
+PY
+sh -n "$work/ovl/scripts/halium" || die "patched scripts/halium has a syntax error"
+
+(cd "$work/ovl" && find . -mindepth 1 | sort | cpio -o -H newc --owner=0:0 --quiet | gzip -9n) > "$work/overlay.cpio.gz"
+cat "$in" "$work/overlay.cpio.gz" > "$out"
+echo "$out: Halium initrd + overlay (wait for userdata up to ${WAIT_S}s)"
