@@ -42,3 +42,30 @@ History:
 - 6.1.145, trimmed GKI: boots Android, but only 256/313 modules load (no Wi-Fi). Wi-Fi HAL
   crash-looped → Rescue Party → factory reset needed. Suspected cause: `trim` drops exports
   that the phone's newer stock modules need → trying `--notrim`.
+- 6.1.145 `--notrim`: same 256/313. **Real cause:** `CONFIG_MODULE_SIG_PROTECT=y`. A
+  self-built GKI only accepts GKI modules signed with *its own* build key. On the 6a the GKI
+  modules (`cfg80211`, `bluetooth`, `nfc`, `usbnet`, `ppp_*`, `can_*`, …) live in
+  **`vendor_dlkm`** (no `system_dlkm` partition: the phone launched with Android 12), so
+  Wi-Fi/BT/NFC and the drivers that depend on them never load. **`fastboot boot` alone can't
+  test a source-built GKI.**
+- 6.1.145 + our `vendor_dlkm` (built by `scripts/make-vendor-dlkm.sh`, flashed with vbmeta
+  flags=3): **hung before USB came up**, so no adb. Log lost, because the restore used `-w` and
+  the next boot went through recovery (`reboot,factory_reset`), overwriting pstore. Leading
+  theory: first-stage modules in `vendor_boot` are still Google's build, and our
+  `vendor_dlkm` modules depend on them (CRC/symbol mismatch across trees). Next attempt
+  should also build `vendor_boot` from our tree (dist `initramfs.img` = our first-stage
+  modules).
+
+### Flashing notes
+- `fastboot` 37's `--disable-verity --disable-verification` failed on bluejay's vbmeta
+  (`Failed to find AVB_MAGIC at offset: 0`). Instead, patch the flags field directly
+  (bytes 120–123, big-endian u32 → `3`) and flash it normally.
+- `vendor_dlkm` is a logical partition in `super`: flash it from fastbootd
+  (`fastboot reboot fastboot`).
+- `fastboot -w` from the bootloader only erases (`File system type raw not supported`).
+  That's fine, but the next boot formats data through recovery.
+- **To keep a hung boot's log:** force the bootloader (hold power + vol-down ~30 s), restore
+  the stock images **without `-w`**, boot stock, then
+  `adb shell dumpsys dropbox --print SYSTEM_LAST_KMSG`.
+- Restore to stock: flash the stock `vbmeta`, `boot`, and (in fastbootd) `vendor_dlkm` from the
+  factory image (`~/lumen-work/factory/stock-img/`).
