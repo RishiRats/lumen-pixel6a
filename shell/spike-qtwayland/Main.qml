@@ -7,7 +7,7 @@ import QtCore
 
 WaylandCompositor {
     id: comp
-    socketName: "lumen-0"
+    socketName: socketOverride || "lumen-0"
 
     ListModel { id: apps }              // one entry per open app window: { surf }
     property string view: "start"      // "start" | "app" | "recents"
@@ -315,6 +315,10 @@ WaylandCompositor {
                         anchors.fill: parent
                         visible: index === comp.current
                         onSurfaceDestroyed: comp.appClosed(index)
+                        // Apps that keep running in the background (GNOME Software,
+                        // Weather...) only hide their window on close: the window role
+                        // goes away but the surface lives on. Treat that as closed too.
+                        onShellSurfaceChanged: if (!shellSurface) comp.appClosed(index)
 
                         // Don't show an app until it draws full screen. GTK's first
                         // frame is often its saved desktop size (it unmaximizes on

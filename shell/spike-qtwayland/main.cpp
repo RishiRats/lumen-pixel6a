@@ -117,6 +117,8 @@ int main(int argc, char *argv[])
     // same path as a tap, and logs tap-to-visible time.
     engine.rootContext()->setContextProperty("autoLaunch",
         qEnvironmentVariable("LUMEN_SPIKE_LAUNCH").split(',', Qt::SkipEmptyParts));
+    // Dev aid: LUMEN_SPIKE_SOCKET=name runs a second shell beside a running one.
+    engine.rootContext()->setContextProperty("socketOverride", qEnvironmentVariable("LUMEN_SPIKE_SOCKET"));
     engine.loadFromModule("LumenSpike", "Main");
     return engine.rootObjects().isEmpty() ? 1 : app.exec();
 }
