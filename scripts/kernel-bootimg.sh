@@ -26,7 +26,10 @@ size=$(sed -n 's/^Image size: *\([0-9]*\) bytes$/\1/p' <<<"$info")
 [[ -n "$patch" && -n "$osver" && -n "$size" ]] || die "couldn't read stock boot.img footer"
 
 cp "$ours" "$out"
-"$avbtool" erase_footer --image "$out"
+# Kleaf's boot.img has a footer, a freshly packed one doesn't.
+if "$avbtool" info_image --image "$out" >/dev/null 2>&1; then
+    "$avbtool" erase_footer --image "$out"
+fi
 # Unlocked bootloader: the footer only carries properties, so no signing key
 # (algorithm NONE, like stock's footer descriptor).
 "$avbtool" add_hash_footer --image "$out" \
