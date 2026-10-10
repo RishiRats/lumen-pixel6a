@@ -77,13 +77,13 @@ for x in $(cat /proc/cmdline); do
 	case $x in
 	lumen.reboot_after=*)
 		echo 1 > /proc/sys/kernel/sysrq
-		# Reboot via a deliberate kernel panic: on this phone a userspace reboot
-		# or sysrq-b from the initrd can hang, but the panic path reboots warm
-		# (keeps pstore). Set the panic delay via sysctl, not panic= on the
-		# cmdline, which would also stop initramfs' panic() from opening the
-		# rescue shell.
-		( sleep "${x#*=}"; echo "initrd: lumen: reboot_after expired, forcing panic" > /dev/kmsg
-		  echo 5 > /proc/sys/kernel/panic; echo c > /proc/sysrq-trigger ) &
+		# Open the trigger files now: after switch_root /proc is moved into
+		# the new root, but already-open descriptors keep working, so this
+		# timer also covers hangs in Debian/systemd.
+		( exec 3>/proc/sys/kernel/panic 4>/proc/sysrq-trigger 5>/dev/kmsg
+		  sleep "${x#*=}"
+		  echo "initrd: lumen: reboot_after expired, forcing panic" >&5
+		  echo 5 >&3; echo c >&4 ) &
 		echo "initrd: lumen: warm reboot scheduled in ${x#*=}s" > /dev/kmsg
 		;;
 	esac

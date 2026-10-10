@@ -62,11 +62,14 @@ def run(cmds, wait=0, timeout=60):
         strip_telnet(sock, sock.recv(65536))  # banner / prompt
     except socket.timeout:
         pass
-    script = "; ".join(cmds) + f"; echo {MARK}\n"
+    # Build the marker from two pieces so the shell's echo of this command
+    # line doesn't contain it; only the real `echo` output does.
+    half = len(MARK) // 2
+    script = "; ".join(cmds) + f"; echo {MARK[:half]}''{MARK[half:]}\n"
     sock.sendall(script.encode())
     buf = b""
     deadline = time.time() + timeout
-    while MARK.encode() + b"\r\n" not in buf and MARK.encode() + b"\n" not in buf:
+    while b"\n" + MARK.encode() not in buf:
         if time.time() > deadline:
             break
         try:
@@ -79,8 +82,17 @@ def run(cmds, wait=0, timeout=60):
     sock.close()
     text = buf.decode(errors="replace").replace("\r", "")
     # drop the echoed command line, keep output up to the marker
-    lines = [l for l in text.split("\n") if MARK not in l]
-    return "\n".join(lines).strip()
+    lines = text.split("\n")
+    # skip the echoed command line(s), keep output up to the marker
+    out, started = [], False
+    for l in lines:
+        if MARK in l and "echo" not in l:
+            break
+        if started:
+            out.append(l)
+        elif "echo" in l and MARK[: len(MARK) // 2] in l:
+            started = True
+    return "\n".join(out).strip()
 
 
 if __name__ == "__main__":
