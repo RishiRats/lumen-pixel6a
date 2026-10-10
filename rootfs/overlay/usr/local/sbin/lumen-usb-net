@@ -43,22 +43,9 @@ if [[ ! -d "$GADGET" ]]; then
     echo "NCM" > "$GADGET/configs/c.1/strings/0x409/configuration"
     ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
 fi
-# Binding can race the USB-C controller switching the port to device mode, and
-# then the host never enumerates us (intermittent on the 6a). Re-bind until it
-# does.
-for _ in $(seq 6); do
-    echo "$udc" > "$GADGET/UDC"
-    # Enumeration takes several seconds on the 6a; only re-bind after 20s.
-    ok=0
-    for _ in $(seq 20); do
-        [[ "$(cat "/sys/class/udc/$udc/state" 2>/dev/null)" == configured ]] && { ok=1; break; }
-        sleep 1
-    done
-    [[ $ok == 1 ]] && break
-    echo "lumen-usb-net: not enumerated ($(cat "/sys/class/udc/$udc/state" 2>/dev/null)), re-binding" >&2
-    echo "" > "$GADGET/UDC"
-    sleep 1
-done
+# Bind once. (A re-bind-until-enumerated loop stopped the 6a from ever
+# enumerating, 2026-10-10; the plain single bind works.)
+echo "$udc" > "$GADGET/UDC"
 
 ifname=$(cat "$GADGET/functions/ncm.usb0/ifname")
 ip addr flush dev "$ifname"

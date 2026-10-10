@@ -100,35 +100,6 @@ sed -e 's/rndis\.usb0/ncm.usb0/g' -e '/rndis_bam/d' \
     "$work/src/scripts/panic/telnet" > "$work/ovl/scripts/panic/telnet"
 chmod 755 "$work/ovl/scripts/panic/telnet"
 grep -q 'ncm.usb0' "$work/ovl/scripts/panic/telnet" || die "NCM patch didn't apply"
-# Binding the gadget can race the USB-C controller switching the port to
-# device mode (dwc3: "Can't wait gadget start!"), and then the host never
-# sees it: intermittent on the 6a. Re-bind until the host enumerates us.
-python3 - "$work/ovl/scripts/panic/telnet" <<'PY'
-import sys
-path = sys.argv[1]
-s = open(path).read()
-old = '    echo "$(ls /sys/class/udc | grep -v dummy | head -1)" > $GADGET_DIR/g1/UDC\n'
-new = '''    udc_name="$(ls /sys/class/udc | grep -v dummy | head -1)"
-    n=0
-    while [ $n -lt 6 ]; do
-        echo "$udc_name" > $GADGET_DIR/g1/UDC
-        # Enumeration takes several seconds on the 6a; only re-bind after 20s.
-        t=0
-        while [ $t -lt 20 ]; do
-            [ "$(cat /sys/class/udc/$udc_name/state 2>/dev/null)" = "configured" ] && break 2
-            sleep 1
-            t=$((t + 1))
-        done
-        echo "lumen: USB not enumerated (state $(cat /sys/class/udc/$udc_name/state 2>/dev/null)), re-binding" > /dev/kmsg
-        echo "" > $GADGET_DIR/g1/UDC
-        sleep 1
-        n=$((n + 1))
-    done
-'''
-if s.count(old) != 1:
-    sys.exit("UDC bind line not found exactly once in panic/telnet")
-open(path, "w").write(s.replace(old, new))
-PY
 sh -n "$work/ovl/scripts/panic/telnet" || die "patched panic/telnet has a syntax error"
 
 (cd "$work/ovl" && find . -mindepth 1 | sort | cpio -o -H newc --owner=0:0 --quiet | gzip -9n) > "$work/overlay.cpio.gz"
