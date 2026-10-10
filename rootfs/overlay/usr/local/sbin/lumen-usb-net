@@ -43,9 +43,15 @@ if [[ ! -d "$GADGET" ]]; then
     echo "NCM" > "$GADGET/configs/c.1/strings/0x409/configuration"
     ln -s "$GADGET/functions/ncm.usb0" "$GADGET/configs/c.1/"
 fi
-# Bind once. (A re-bind-until-enumerated loop stopped the 6a from ever
-# enumerating, 2026-10-10; the plain single bind works.)
 echo "$udc" > "$GADGET/UDC"
+
+# The USB-C controller may have started device mode before the gadget was
+# bound; dwc3-exynos-otg then never presents it to the host. Restart the device
+# session now that the gadget is bound (same knob Android's USB HAL uses).
+b_sess=/sys/devices/platform/11110000.usb/dwc3_exynos_otg_b_sess
+if [[ -e "$b_sess" ]]; then
+    echo 0 > "$b_sess"; sleep 1; echo 1 > "$b_sess"
+fi
 
 ifname=$(cat "$GADGET/functions/ncm.usb0/ifname")
 ip addr flush dev "$ifname"

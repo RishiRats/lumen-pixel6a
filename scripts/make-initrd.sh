@@ -100,6 +100,26 @@ sed -e 's/rndis\.usb0/ncm.usb0/g' -e '/rndis_bam/d' \
     "$work/src/scripts/panic/telnet" > "$work/ovl/scripts/panic/telnet"
 chmod 755 "$work/ovl/scripts/panic/telnet"
 grep -q 'ncm.usb0' "$work/ovl/scripts/panic/telnet" || die "NCM patch didn't apply"
+# Pixel 6a: the USB-C controller turns on device mode around 2.9 s, and
+# dwc3-exynos-otg waits only ~50-100 ms for a gadget driver ("Can't wait gadget
+# start!"). If our gadget binds later, the host never sees it (intermittent).
+# Restarting the device session after binding (b_sess 0 -> 1) fixes that. Android's
+# USB HAL uses the same sysfs knob.
+python3 - "$work/ovl/scripts/panic/telnet" <<'PY'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+old = '    echo "$(ls /sys/class/udc | grep -v dummy | head -1)" > $GADGET_DIR/g1/UDC\n'
+new = old + """    B_SESS=/sys/devices/platform/11110000.usb/dwc3_exynos_otg_b_sess
+    if [ -e $B_SESS ]; then
+        echo 0 > $B_SESS; sleep 1; echo 1 > $B_SESS
+        echo "lumen: restarted USB device session" > /dev/kmsg
+    fi
+"""
+if s.count(old) != 1:
+    sys.exit("UDC bind line not found exactly once in panic/telnet")
+open(path, "w").write(s.replace(old, new))
+PY
 sh -n "$work/ovl/scripts/panic/telnet" || die "patched panic/telnet has a syntax error"
 
 (cd "$work/ovl" && find . -mindepth 1 | sort | cpio -o -H newc --owner=0:0 --quiet | gzip -9n) > "$work/overlay.cpio.gz"
