@@ -112,10 +112,15 @@ s = open(path).read()
 old = '    echo "$(ls /sys/class/udc | grep -v dummy | head -1)" > $GADGET_DIR/g1/UDC\n'
 new = '''    udc_name="$(ls /sys/class/udc | grep -v dummy | head -1)"
     n=0
-    while [ $n -lt 20 ]; do
+    while [ $n -lt 6 ]; do
         echo "$udc_name" > $GADGET_DIR/g1/UDC
-        sleep 3
-        [ "$(cat /sys/class/udc/$udc_name/state 2>/dev/null)" = "configured" ] && break
+        # Enumeration takes several seconds on the 6a; only re-bind after 20s.
+        t=0
+        while [ $t -lt 20 ]; do
+            [ "$(cat /sys/class/udc/$udc_name/state 2>/dev/null)" = "configured" ] && break 2
+            sleep 1
+            t=$((t + 1))
+        done
         echo "lumen: USB not enumerated (state $(cat /sys/class/udc/$udc_name/state 2>/dev/null)), re-binding" > /dev/kmsg
         echo "" > $GADGET_DIR/g1/UDC
         sleep 1

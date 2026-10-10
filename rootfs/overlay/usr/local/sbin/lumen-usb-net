@@ -46,10 +46,15 @@ fi
 # Binding can race the USB-C controller switching the port to device mode, and
 # then the host never enumerates us (intermittent on the 6a). Re-bind until it
 # does.
-for _ in $(seq 20); do
+for _ in $(seq 6); do
     echo "$udc" > "$GADGET/UDC"
-    sleep 3
-    [[ "$(cat "/sys/class/udc/$udc/state" 2>/dev/null)" == configured ]] && break
+    # Enumeration takes several seconds on the 6a; only re-bind after 20s.
+    ok=0
+    for _ in $(seq 20); do
+        [[ "$(cat "/sys/class/udc/$udc/state" 2>/dev/null)" == configured ]] && { ok=1; break; }
+        sleep 1
+    done
+    [[ $ok == 1 ]] && break
     echo "lumen-usb-net: not enumerated ($(cat "/sys/class/udc/$udc/state" 2>/dev/null)), re-binding" >&2
     echo "" > "$GADGET/UDC"
     sleep 1
