@@ -1,0 +1,117 @@
+# CLAUDE.md — Pixel 6a Linux Phone OS
+
+This file gives Claude Code the context for this repository. Read it fully before making changes.
+Deeper detail lives in `docs/` — read the relevant file before working in that area.
+
+| Doc | Read before… |
+|---|---|
+| `docs/ARCHITECTURE.md` | touching any layer of the stack |
+| `docs/ROADMAP.md` | picking up work or deciding what's in scope |
+| `docs/SECURITY.md` | anything security-related, config hardening, boot chain |
+| `docs/DECISIONS.md` | proposing a change to a past decision (and append new ones here) |
+
+---
+
+## 1. What this project is
+
+A **lightweight, security-focused Linux phone OS for the Google Pixel 6a** (codename `bluejay`, SoC Google Tensor / `gs101`).
+
+- **Audience:** privacy enthusiasts, security people, tinkerers — people who accept the trade-offs (no tap to pay, no Play Integrity apps).
+- **Not a goal:** replacing Android for mainstream users.
+- **Philosophy:** integrate, don't reinvent. Reuse existing open-source components wherever they work; our value is in choosing, hardening, integrating and polishing them.
+- **Working name:** TBD (use `<OS_NAME>` as a placeholder in code and docs until chosen).
+- **Maintainer:** solo developer (Rishi, GitHub `RishiRats`), working evenings/weekends. Prefer simple, maintainable solutions over clever ones.
+
+## 2. Stack at a glance
+
+| Layer | Choice |
+|---|---|
+| Kernel | Pixel 6a Android vendor kernel (downstream), with Halium-required configs |
+| Hardware bridge | Halium + libhybris (vendor blobs run in a minimal Android container) |
+| Base system | Debian, built with Droidian tooling / device-port template |
+| Shell + compositor | **Full custom Metro-style shell** in Qt/QML, acting as the Wayland compositor (Qt Wayland Compositor; Mir evaluated as alternative — see DECISIONS 008) |
+| Bring-up shell (temporary) | Stock Phoc + Phosh, used only to validate hardware in Stage 2; replaced by the custom shell in Stage 5 |
+| On-screen keyboard | Qt Virtual Keyboard inside the shell, or Squeekboard if the compositor supports the needed input-method protocols (decide during shell build) |
+| Updates | OSTree immutable root (atomic, rollback) |
+| Native apps | Flatpak / Flathub, curated for mobile (GTK4/libadwaita, KDE Kirigami) |
+| Web apps | GNOME Web (Epiphany) web apps with isolated profiles; Chromium optional |
+| Push notifications | UnifiedPush (user-chosen server, e.g. ntfy) |
+| Messaging | Self-hosted Matrix + mautrix bridges, one Matrix client |
+| Android apps | **Not included by default.** Optional, off-by-default compatibility mode is an open question (see DECISIONS.md) |
+
+## 3. Hard rules for Claude Code
+
+### Device safety — never skip these
+1. **Never run `fastboot flash`, `fastboot erase`, `fastboot flashing lock`, or any partition-writing command without explicit confirmation from the user in that session.** Print the exact command and wait.
+2. **Never relock the bootloader** unless a custom AVB key has been enrolled AND the flashed images are verified to be signed with it. Relocking with unsigned/mismatched images can brick the device.
+3. **Never touch `persist`, `efs`, `modem`, or other device-unique partitions** except to back them up. Losing these can lose IMEI / radio calibration permanently.
+4. Before the first flash of any new stage, confirm a backup of device-unique partitions exists (see `docs/ROADMAP.md`, Stage 1).
+5. Prefer `fastboot boot <image>` (temporary boot) over flashing when testing kernels/boot images.
+
+### Engineering rules
+- **Reuse first.** Before writing a component, check whether Halium, Droidian, postmarketOS, Phosh, GNOME, KDE, or Debian already provide it. Explain why if you choose to write something new.
+- **Pin versions** of all upstream dependencies (git commits/tags, package versions). Keep forks rebasable — patches as a series, not a diverged tree.
+- **No custom app framework or SDK.** Apps target GTK, Qt/Kirigami, or the web.
+- **No Waydroid in the default image.** Don't add Android compatibility layers without a decision recorded in `docs/DECISIONS.md`.
+- **Out of scope — don't attempt:** tap to pay / NFC payments, Play Integrity spoofing, Google Wallet, Titan M2 integration, a full mainline kernel port (individual mainline experiments are fine as side tasks).
+- **Security changes** must update `docs/SECURITY.md` (threat model / controls table).
+- **Record decisions:** any architecture-level choice gets an entry in `docs/DECISIONS.md`.
+- **Secrets:** never commit AVB/signing keys, Matrix credentials, or tokens. Keys live outside the repo; reference them by path/env var.
+
+### Metro-style UI rules
+- Follow the design language in `docs/ARCHITECTURE.md` → "Shell design language".
+- **Use the design language, never Microsoft's assets:** no Microsoft icons, wallpapers, sounds, the Windows logo, or Segoe UI. Use **Selawik** (Microsoft's open-source, OFL-licensed Segoe-compatible font) or another open font.
+- **Don't call it "Metro"** in code, UI or marketing (Microsoft dropped the name after a trademark dispute). Internal name: "tile UI".
+- **Live tiles must not depend on app developers.** Tiles get live content from system data, freedesktop notifications, Matrix unread counts, and our own apps only.
+- **The shell is privileged code** (it is the compositor and the lock screen). Changes to authentication, screen capture, input or window access must follow `docs/SECURITY.md`.
+- The shell must be developable **nested on the Fedora laptop** (running inside a desktop Wayland session) so UI work doesn't need the phone.
+
+### Style
+- Shell scripts: `bash`, `set -euo pipefail`, shellcheck-clean.
+- Prefer small, well-commented scripts over large opaque ones.
+- Commit messages: conventional commits (`feat:`, `fix:`, `docs:`, `build:`, `sec:`).
+
+## 4. Build host
+
+- Developer machine runs **Fedora** (uses `dnf`; `podman` available).
+- Builds should run in a **container** (podman/Docker) so they're reproducible and don't depend on host packages.
+- Target architecture: `arm64` / `aarch64`.
+
+## 5. Proposed repository layout
+
+```
+.
+├── CLAUDE.md
+├── docs/
+│   ├── ARCHITECTURE.md
+│   ├── ROADMAP.md
+│   ├── SECURITY.md
+│   └── DECISIONS.md
+├── kernel/          # defconfig fragments + patch series for the bluejay kernel
+├── halium/          # Halium system image config, device adaptation
+├── rootfs/          # Debian rootfs build recipes (Droidian-based)
+├── shell/           # Custom Qt/QML tile-UI shell + compositor (start screen, app list, lock screen, action center, notifications)
+├── security/        # AppArmor profiles, nftables rules, sysctl, hardened_malloc integration
+├── apps/            # Default app list, web-app manifests, own apps (e.g. TFI bus app)
+├── ostree/          # OSTree repo config, update tooling
+├── scripts/         # build, flash (with confirmation prompts), backup helpers
+└── container/       # build container definition
+```
+
+Create directories as stages need them — don't scaffold empty trees up front.
+
+## 6. Current status
+
+- **Stage:** 0 / pre-Stage 1 (planning; nothing booting yet).
+- Update this section as stages complete.
+
+## 7. Open questions to verify before Stage 1
+
+Mark findings in `docs/DECISIONS.md`.
+- [ ] Pixel 6a end of Google security-update support (believed ~mid-2027 — **verify**). This bounds kernel patching.
+- [ ] Which Halium version matches the 6a's current vendor image, and whether Droidian tooling supports it.
+- [ ] Any existing Halium/Droidian/Ubuntu Touch work for Tensor (`gs101`) devices to build on.
+- [ ] Whether custom AVB keys can verify a non-Android boot image on the 6a.
+- [ ] Whether the NFC HAL works through Halium (needed only for the stretch NFC toolkit).
+- [ ] Shell compositor base: Qt Wayland Compositor vs Mir (Lomiri's approach). Decide with a nested prototype spike on the laptop (see ROADMAP Stage 0).
+- [ ] Whether the Halium/libhybris GPU stack works with the chosen compositor (Qt/Mir EGL on libhybris).

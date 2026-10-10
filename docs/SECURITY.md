@@ -1,0 +1,52 @@
+# Security
+
+## Positioning
+"A hardened, privacy-respecting Linux phone OS." **Do not** claim it is more secure than Android or GrapheneOS — on Pixel hardware, GrapheneOS is ahead (verified boot, Titan M2, Android's app sandbox). Our strengths are a small, auditable, immutable userland, no Google services, and strong app isolation.
+
+## Assets to protect
+- User data at rest (messages, files, credentials)
+- Messaging content and metadata
+- Integrity of the system image
+- Location and device identifiers
+
+## Adversaries in scope
+- Malicious or compromised apps / websites
+- Network attackers (hostile Wi-Fi, passive surveillance)
+- Opportunistic physical access (lost/stolen phone, powered off)
+
+## Out of scope / accepted risks
+- Attackers with persistent physical access and forensic tooling against a powered-on device
+- Vulnerabilities in closed vendor blobs inside the Halium container
+- Baseband/modem firmware
+- Unpatched vendor kernel after Google's end of support (believed ~mid-2027, verify)
+
+## Controls
+
+| Control | Mitigates | Stage | Status |
+|---|---|---|---|
+| OSTree immutable read-only root | Persistence of malware in system files; bad updates (rollback) | 3 | Planned |
+| LUKS encryption of user data | Data theft from a powered-off device | 3 | Planned |
+| Flatpak + portals | App access to user files, devices, other apps | 4 | Planned |
+| Isolated web-app profiles | Cross-site/app data leakage | 4 | Planned |
+| AppArmor profiles on system services | Compromised service escalating | 3 | Planned |
+| hardened_malloc | Heap memory-corruption exploits | 3 | Planned |
+| KSPP kernel config options | Kernel exploit hardening | 3 | Planned |
+| nftables default-deny inbound | Network-exposed services | 3 | Planned |
+| Self-hosted Matrix bridges | Third-party access to bridged messages | 4 | Planned |
+| Custom AVB key + dm-verity, relocked bootloader | Tampered boot chain / evil-maid | 6 | Stretch |
+| Lock screen authenticates via PAM; no app content or notification text shown when locked unless user opts in | Shoulder-surfing, access to a locked phone | 5c | Planned |
+| Compositor restricts privileged Wayland protocols (screen capture, input injection, global shortcuts, layer-shell) to the shell and approved system components; screen capture via portal with user consent | Apps spying on other apps / keylogging | 5a | Planned |
+| On-screen keyboard runs inside the trusted shell; no network access | Keystroke exfiltration | 5c | Planned |
+| Live-tile D-Bus API: own apps only, per-app access, content length/size limits | Spoofed or malicious tile content | 5d | Planned |
+
+## Known weaknesses (be upfront about these)
+1. **Vendor kernel and blobs** — closed, downstream, and eventually unpatched. They set the security ceiling.
+2. **No Titan M2 integration** — disk encryption keys aren't hardware-backed; weaker against brute force on a seized device than stock Android.
+3. **Matrix bridges break end-to-end encryption at the bridge.** Messages are decrypted and re-encrypted there. Only acceptable if the bridge is self-hosted on infrastructure the user controls.
+4. **Unofficial clients** (bridges) carry a small account-ban risk with Meta and Discord.
+5. **The custom shell is new, unaudited privileged code.** As the compositor and lock screen, a bug in it can expose every app's input and display. Keep it small, review auth and input code carefully, and prefer reusing proven components (PAM, Lomiri's greeter patterns) over writing them.
+6. **Optional Android compatibility (if ever added)** would be the largest attack surface — must stay off by default, sandboxed, and started on demand.
+
+## Rules
+- Any change affecting a control above must update this table.
+- Signing keys and credentials never go in the repo.

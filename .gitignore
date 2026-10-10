@@ -1,0 +1,14 @@
+# Signing keys and credentials never go in the repo (see docs/SECURITY.md)
+*.pem
+*.key
+*.pk8
+*.x509
+*.p12
+*.avbpubkey
+.env
+secrets/
+
+# Build output
+out/
+*.img
+*.img.xz
