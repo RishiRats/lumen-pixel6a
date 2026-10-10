@@ -8,7 +8,7 @@ Status key: ⬜ to do · ✅ done (tick them in this file as you go).
 
 ---
 
-## 0. Build storage — external disk ⬜
+## 0. Build storage — external disk ✅
 
 Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't work.
 
@@ -29,7 +29,7 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
    ```
    - 2026-10-10: WD Scorpio Blue 250 GB in a USB 2 enclosure set up as `/mnt/lumen` ✅ (about 30 MB/s).
 
-## 1. Prepare the phone (still stock) ⬜
+## 1. Prepare the phone (still stock) ✅
 
 1. The phone stays on **Android 16 `CP1A.260405.005`** (DECISIONS 014). Don't install Android 17
    updates: turn off automatic system updates in Developer options.
@@ -49,7 +49,7 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
    - 2026-10-10: unlock ability 1 ✅ (checked on Android 17). Now Android 16 `CP1A.260405.005`,
      bootloader `bluejay-16.4-14548185`, locked/green.
 
-## 2. Unlock the bootloader ⬜ — wipes the phone
+## 2. Unlock the bootloader ✅ — wipes the phone
 
 ```bash
 adb reboot bootloader
@@ -59,7 +59,7 @@ The phone wipes and reboots. Skip through setup (no Google account needed), then
 Developer options and USB debugging back on. Check `scripts/device-info.sh`: it should now show
 `flash locked: 0` and `verified boot: orange`.
 
-## 3. Temporary root (Magisk, nothing flashed) ⬜
+## 3. Temporary root (Magisk, nothing flashed) ✅
 
 The device-unique partitions are only readable as root. We **boot** a rooted image once rather
 than flashing it (rule 5), so the phone goes back to unrooted on the next reboot.
@@ -70,7 +70,7 @@ than flashing it (rule 5), so the phone goes back to unrooted on the next reboot
    - The 6a launched with Android 12, so the ramdisk is in `boot.img` (no `init_boot`). Magisk's
      home screen confirms this with "Ramdisk: Yes".
 2. Install the Magisk app from its official GitHub releases (topjohnwu/Magisk). Record the
-   version you used here: `Magisk ______`.
+   version you used here: `Magisk v30.7` (APK sha256 `e0d32d21…ebd5`).
 3. Copy `boot.img` to the phone, then Magisk → Install → *Select and Patch a File* → `boot.img`.
    Pull the result back:
    ```bash
@@ -83,13 +83,17 @@ than flashing it (rule 5), so the phone goes back to unrooted on the next reboot
    adb reboot bootloader
    fastboot boot magisk_patched.img
    ```
+   - 2026-10-10: `fastboot boot` works on the 6a bootloader (16.4) ✅
    - If the bootloader rejects `fastboot boot`, **stop and tell Claude.** The fallback is
      flashing the patched image to the boot slot, which can be restored from the factory image,
      but it's a flash and needs its own decision.
 5. Once Android is up, run `adb shell su -c id` and approve the Magisk prompt on the phone.
    Expect `uid=0(root)`.
+   - The prompt only shows for about 10 s and defaults to **deny**, and Magisk then remembers the
+     deny for "Shell". If `su` says `Permission denied` straight away, re-enable Shell in Magisk →
+     Superuser, and set Settings → Superuser access → "Apps and ADB".
 
-## 4. Back up the partitions ⬜ — before ANY flash
+## 4. Back up the partitions ✅ — before ANY flash
 
 ```bash
 scripts/backup-device-partitions.sh
@@ -99,7 +103,8 @@ It verifies each one by SHA-256 against the phone and writes to `~/lumen-backups
 Then:
 - copy that folder to the SSD **and** one more place (cloud storage you trust, or a USB stick).
   It contains the IMEI, so keep it private.
-- record the backup location and date here: `______`
+- record the backup location and date here: 2026-10-10, 50 partitions (937 MB), SHA-256 verified:
+  `~/lumen-backups/REDACTED-SERIAL-20261010-140705` and `/mnt/lumen/backups/` (same name). Third copy: ⬜
 
 Reboot the phone normally afterwards. Root is gone, because nothing was flashed.
 
