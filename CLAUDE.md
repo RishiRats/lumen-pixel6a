@@ -113,7 +113,7 @@ Findings are recorded in `docs/DECISIONS.md` 010.
 - [x] Pixel 6a end of Google security-update support → **July 2027** (Google's support table).
 - [x] Which Halium version matches the 6a's current vendor image → **`halium-16.0`**: the spare 6a was downgraded to Android 16 `CP1A.260405.005` (DECISIONS 014).
 - [ ] Whether Droidian tooling supports Halium 16 (only Halium 12 support is confirmed); ask the Droidian community.
-- [x] Existing Halium/Droidian/Ubuntu Touch work for Tensor (`gs101`) → **none found.** Lumen would be the first Halium port for a Tensor device.
+- [x] Existing Halium/Droidian/Ubuntu Touch work for Tensor (`gs101`) → **LuneOS has a bluejay Halium 16 kernel/boot port** (`luneos-bootimg-bluejay`, no UI yet): reuse its findings (DECISIONS 016). No Droidian/Ubuntu Touch port found.
 - [ ] Whether custom AVB keys can verify a non-Android boot image on the 6a → `avb_custom_key` is supported (other custom OSes relock with it). Signing a Halium/Debian image is untested; this stays a Stage 6 on-device experiment.
 - [ ] Whether the NFC HAL works through Halium → can only be tested on device (Stage 2+).
 - [x] Shell compositor base → **Qt Wayland Compositor**, confirmed by the nested spike (DECISIONS 008).

@@ -1,0 +1,3 @@
+# Copied into the kernel tree as //lumen by scripts/kernel-build.sh, so Kleaf's
+# --defconfig_fragment can reference it.
+exports_files(glob(["*_defconfig"]))

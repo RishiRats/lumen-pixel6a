@@ -1,0 +1,8 @@
+# Lumen kernel test fragment: step 1, module signing only.
+#
+# A self-built GKI rejects Google-signed GKI modules (cfg80211, bluetooth, nfc...)
+# under MODULE_SIG_PROTECT, because they're signed with Google's key, not ours. With
+# it off, the phone's own stock vendor_boot/vendor_dlkm modules load unchanged,
+# so kernels can be tested with `fastboot boot` alone (no module flashing).
+# This is a module-loader policy, not part of the module ABI (KMI CRCs unchanged).
+# CONFIG_MODULE_SIG_PROTECT is not set
