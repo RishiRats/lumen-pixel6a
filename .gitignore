@@ -16,3 +16,4 @@ out/
 # Device partition backups contain IMEI/radio data: never commit
 lumen-backups/
 *.img.sha256
+.claude/worktrees/
