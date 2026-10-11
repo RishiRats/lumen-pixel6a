@@ -44,8 +44,8 @@ old = ('tell_kmsg() {\n'
 new = ('tell_kmsg() {\n'
        '\t# Echos a string into /dev/kmsg, ignoring errors.\n'
        '\techo "initrd: $1" >/dev/kmsg || true\n'
-       '\t[ -w /tmpmnt ] && echo "$(cat /proc/uptime 2>/dev/null | cut -d. -f1)s: $1" >> /tmpmnt/lumen-initrd-trace.log 2>/dev/null || true\n'
-       '\tsync 2>/dev/null || true\n}')
+       '\t[ -n "$LUMEN_TRACE" ] && { echo "$(cat /proc/uptime 2>/dev/null | cut -d. -f1)s: $1" >> "$LUMEN_TRACE" 2>/dev/null; sync; } || true\n'
+       '}')
 if s.count(old) != 1:
     sys.exit("tell_kmsg definition not found exactly once")
 open(p, "w").write(s.replace(old, new))
@@ -63,6 +63,18 @@ patch=$(cat <<EOF
 		tell_kmsg "lumen: userdata appeared after ~\$((i / 5))s"
 	else
 		tell_kmsg "lumen: userdata did not appear within ${WAIT_S}s"
+	fi
+	# Lumen: mount the (unused, erased) metadata partition at /lumen-trace NOW
+	# so every later tell_kmsg marker lands on persistent storage. Deliberately
+	# NOT userdata: the initrd runs e2fsck/resize2fs on userdata, and holding it
+	# mounted would be unsafe. Nothing else touches metadata.
+	mkdir -p /lumen-trace 2>/dev/null
+	if mount -o rw /dev/disk/by-partlabel/metadata /lumen-trace 2>/dev/null; then
+		LUMEN_TRACE=/lumen-trace/lumen-trace.log
+		export LUMEN_TRACE
+		echo "=== lumen boot trace \$(cat /proc/uptime | cut -d. -f1)s ===" >> \$LUMEN_TRACE
+		sync
+		tell_kmsg "lumen: trace mounted at /lumen-trace"
 	fi
 	# Debug: 'lumen.shell' on the kernel cmdline stops here (drivers loaded,
 	# USB available) and opens the NCM rescue shell: telnet 192.168.2.15.
