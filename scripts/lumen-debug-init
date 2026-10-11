@@ -1,24 +1,39 @@
 #!/lumen-busybox sh
-# Lumen debug init wrapper: bring up NCM USB + telnet, then hand off to systemd,
-# so we can watch a hanging boot live (telnet 192.168.2.77).
+# Lumen debug init: capture PID1 wchan/stack + dmesg + systemd jobs + mount/
+# writable/cgroup/binder state to the userdata partition (writable, survives
+# cold boot), then exec systemd. Read /halium-debug/* later via rescue shell.
 BB=/lumen-busybox
 $BB mount -t proc proc /proc 2>/dev/null
 $BB mount -t sysfs sys /sys 2>/dev/null
-$BB mount -t configfs none /sys/kernel/config 2>/dev/null
-# NCM gadget
-G=/sys/kernel/config/usb_gadget/ldbg
-udc=$($BB ls /sys/class/udc 2>/dev/null | $BB grep -v dummy | $BB head -1)
-$BB mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ncm.usb0 2>/dev/null
-echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
-echo Lumen > $G/strings/0x409/manufacturer; echo "Lumen debug" > $G/strings/0x409/product
-echo dbg > $G/strings/0x409/serialnumber
-echo NCM > $G/configs/c.1/strings/0x409/configuration
-$BB ln -s $G/functions/ncm.usb0 $G/configs/c.1/ 2>/dev/null
-echo "$udc" > $G/UDC
-ifn=$($BB cat $G/functions/ncm.usb0/ifname 2>/dev/null)
-$BB ifconfig $ifn 192.168.2.77 netmask 255.255.255.0 up 2>/dev/null
-# telnet shell in background (survives exec into systemd)
-$BB telnetd -l $BB -p 23 -b 192.168.2.77 &
-$BB sleep 2
-echo "lumen-debug-init: telnet up on 192.168.2.77, handing off to systemd" > /dev/kmsg
+$BB mkdir -p /mnt-ud 2>/dev/null
+$BB mount /dev/disk/by-partlabel/userdata /mnt-ud 2>/dev/null
+D=/mnt-ud/halium-debug
+$BB mkdir -p "$D" 2>/dev/null && $BB touch "$D/.w" 2>/dev/null || D=/lumen-dbg
+$BB mkdir -p "$D" 2>/dev/null
+{
+  echo "=== wrapper entered uptime $($BB cat /proc/uptime) ==="
+  echo "-- cmdline:"; $BB cat /proc/cmdline
+  echo "-- mounts (/ ro?):"; $BB cat /proc/mounts
+  echo "-- writable markers:"; $BB ls -la /.writable_image /mnt-ud/.writable_image 2>&1
+  echo "-- cgroup mounts:"; $BB grep cgroup /proc/mounts 2>&1
+  echo "-- binder:"; $BB ls -l /dev/binderfs /dev/binder /dev/vndbinder /dev/hwbinder 2>&1
+  echo "-- dev nodes:"; $BB ls -l /dev/console /dev/kmsg /dev/null 2>&1
+} > "$D/wrapper.log" 2>&1
+$BB sync
+( $BB dmesg > "$D/kmsg-initial.log" 2>&1
+  n=0
+  while [ $n -lt 40 ]; do
+    n=$((n+1))
+    {
+      echo "##### snap $n uptime $($BB cat /proc/uptime) #####"
+      echo "PID1 comm: $($BB cat /proc/1/comm 2>/dev/null)  wchan: $($BB cat /proc/1/wchan 2>/dev/null)"
+      echo "PID1 stack:"; $BB cat /proc/1/stack 2>/dev/null
+      echo "procs (D/R state):"; $BB ps -o pid,ppid,stat,comm 2>/dev/null | $BB head -30
+      echo "jobs:"; $BB timeout 3 /bin/systemctl --no-pager --full list-jobs 2>&1 | $BB head -20
+    } >> "$D/snapshots.log" 2>&1
+    $BB dmesg > "$D/kmsg-latest.log" 2>&1
+    $BB sync
+    $BB sleep 8
+  done ) </dev/null >/dev/null 2>&1 &
+echo "lumen-debug-init: logging to $D, exec systemd" > /dev/kmsg
 exec /lib/systemd/systemd

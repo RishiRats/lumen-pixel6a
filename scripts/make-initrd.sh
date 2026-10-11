@@ -112,10 +112,18 @@ path = sys.argv[1]
 s = open(path).read()
 old = '    echo "$(ls /sys/class/udc | grep -v dummy | head -1)" > $GADGET_DIR/g1/UDC\n'
 new = old + """    B_SESS=/sys/devices/platform/11110000.usb/dwc3_exynos_otg_b_sess
-    if [ -e $B_SESS ]; then
-        echo 0 > $B_SESS; sleep 1; echo 1 > $B_SESS
-        echo "lumen: restarted USB device session" > /dev/kmsg
-    fi
+    UDCDIR=$(ls -d /sys/class/udc/*/ 2>/dev/null | grep -v dummy | head -1)
+    # Loop the device-session restart until the host enumerates us (state
+    # 'configured'), up to ~40s. The USB-C role switch races the gadget bind;
+    # one try is unreliable on the 6a, so keep re-triggering.
+    i=0
+    while [ $i -lt 20 ]; do
+        [ "$(cat ${UDCDIR}state 2>/dev/null)" = configured ] && break
+        if [ -e $B_SESS ]; then echo 0 > $B_SESS; sleep 1; echo 1 > $B_SESS; fi
+        echo "lumen: USB session restart $i state=$(cat ${UDCDIR}state 2>/dev/null)" > /dev/kmsg
+        sleep 1
+        i=$((i + 1))
+    done
 """
 if s.count(old) != 1:
     sys.exit("UDC bind line not found exactly once in panic/telnet")
