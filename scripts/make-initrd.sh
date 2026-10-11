@@ -137,13 +137,21 @@ new = old + """    B_SESS=/sys/devices/platform/11110000.usb/dwc3_exynos_otg_b_s
     # 'configured'), up to ~40s. The USB-C role switch races the gadget bind;
     # one try is unreliable on the 6a, so keep re-triggering.
     i=0
-    while [ $i -lt 20 ]; do
+    while [ $i -lt 8 ]; do
         [ "$(cat ${UDCDIR}state 2>/dev/null)" = configured ] && break
         if [ -e $B_SESS ]; then echo 0 > $B_SESS; sleep 1; echo 1 > $B_SESS; fi
         echo "lumen: USB session restart $i state=$(cat ${UDCDIR}state 2>/dev/null)" > /dev/kmsg
-        sleep 1
+        # Enumeration takes 1-3s; wait it out before retrying, otherwise each
+        # restart kills the host handshake mid-flight and it never completes.
+        j=0
+        while [ $j -lt 6 ]; do
+            [ "$(cat ${UDCDIR}state 2>/dev/null)" = configured ] && break
+            sleep 1
+            j=$((j + 1))
+        done
         i=$((i + 1))
     done
+    echo "lumen: USB final state=$(cat ${UDCDIR}state 2>/dev/null)" > /dev/kmsg
 """
 if s.count(old) != 1:
     sys.exit("UDC bind line not found exactly once in panic/telnet")
