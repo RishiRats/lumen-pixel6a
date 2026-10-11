@@ -16,6 +16,7 @@ set -euo pipefail
 
 SHA256=a3879f0c87acd4626c2a3673d20dd0e8c38005eb7bae7b370e3750bc3dde420a   # dynparts-lvm, 2026-07-13
 WAIT_S=20
+DEBUG_INIT=${DEBUG_INIT:-$HOME/lumen-work/lumen-debug-init}
 
 die() { echo "error: $*" >&2; exit 1; }
 [[ $# -eq 2 ]] || die "usage: $0 <initrd.img-touch-arm64> <out.img>"
@@ -121,6 +122,27 @@ if s.count(old) != 1:
 open(path, "w").write(s.replace(old, new))
 PY
 sh -n "$work/ovl/scripts/panic/telnet" || die "patched panic/telnet has a syntax error"
+
+# Debug init wrapper: with 'lumen.debuginit' on the cmdline, an init-bottom hook
+# drops a static busybox + the wrapper into the rootfs just before switch_root,
+# so `init=/lumen-debug-init` brings up NCM USB + telnet DURING the real boot
+# (telnet 192.168.2.77) and we can watch systemd live. No rescue-shell install.
+(cd "$work/src" && gzip -dc "$in" | cpio -id --quiet bin/busybox scripts/init-bottom/ORDER 2>/dev/null) || true
+mkdir -p "$work/ovl/bin" "$work/ovl/scripts/init-bottom"
+cp "$work/src/bin/busybox" "$work/ovl/bin/busybox"
+cp "$DEBUG_INIT" "$work/ovl/lumen-debug-init"
+chmod 755 "$work/ovl/lumen-debug-init"
+cat > "$work/ovl/scripts/init-bottom/lumen-debug" <<'DBG'
+#!/bin/sh
+[ "$1" = prereqs ] && exit 0
+grep -qw lumen.debuginit /proc/cmdline || exit 0
+cp /bin/busybox "${rootmnt}/lumen-busybox" && chmod 755 "${rootmnt}/lumen-busybox"
+cp /lumen-debug-init "${rootmnt}/lumen-debug-init" && chmod 755 "${rootmnt}/lumen-debug-init"
+echo "lumen-debug: installed debug init into rootfs" > /dev/kmsg
+DBG
+chmod 755 "$work/ovl/scripts/init-bottom/lumen-debug"
+{ printf '%s\n' '/scripts/init-bottom/lumen-debug "$@"'
+  cat "$work/src/scripts/init-bottom/ORDER" 2>/dev/null; } > "$work/ovl/scripts/init-bottom/ORDER"
 
 (cd "$work/ovl" && find . -mindepth 1 | sort | cpio -o -H newc --owner=0:0 --quiet | gzip -9n) > "$work/overlay.cpio.gz"
 cat "$in" "$work/overlay.cpio.gz" > "$out"

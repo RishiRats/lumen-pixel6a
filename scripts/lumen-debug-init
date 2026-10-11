@@ -1,0 +1,24 @@
+#!/lumen-busybox sh
+# Lumen debug init wrapper: bring up NCM USB + telnet, then hand off to systemd,
+# so we can watch a hanging boot live (telnet 192.168.2.77).
+BB=/lumen-busybox
+$BB mount -t proc proc /proc 2>/dev/null
+$BB mount -t sysfs sys /sys 2>/dev/null
+$BB mount -t configfs none /sys/kernel/config 2>/dev/null
+# NCM gadget
+G=/sys/kernel/config/usb_gadget/ldbg
+udc=$($BB ls /sys/class/udc 2>/dev/null | $BB grep -v dummy | $BB head -1)
+$BB mkdir -p $G/strings/0x409 $G/configs/c.1/strings/0x409 $G/functions/ncm.usb0 2>/dev/null
+echo 0x1d6b > $G/idVendor; echo 0x0104 > $G/idProduct
+echo Lumen > $G/strings/0x409/manufacturer; echo "Lumen debug" > $G/strings/0x409/product
+echo dbg > $G/strings/0x409/serialnumber
+echo NCM > $G/configs/c.1/strings/0x409/configuration
+$BB ln -s $G/functions/ncm.usb0 $G/configs/c.1/ 2>/dev/null
+echo "$udc" > $G/UDC
+ifn=$($BB cat $G/functions/ncm.usb0/ifname 2>/dev/null)
+$BB ifconfig $ifn 192.168.2.77 netmask 255.255.255.0 up 2>/dev/null
+# telnet shell in background (survives exec into systemd)
+$BB telnetd -l $BB -p 23 -b 192.168.2.77 &
+$BB sleep 2
+echo "lumen-debug-init: telnet up on 192.168.2.77, handing off to systemd" > /dev/kmsg
+exec /lib/systemd/systemd
