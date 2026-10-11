@@ -149,7 +149,19 @@ cp /lumen-debug-init "${rootmnt}/lumen-debug-init" && chmod 755 "${rootmnt}/lume
 echo "lumen-debug: installed debug init into rootfs" > /dev/kmsg
 DBG
 chmod 755 "$work/ovl/scripts/init-bottom/lumen-debug"
-{ printf '%s\n' '/scripts/init-bottom/lumen-debug "$@"'
+# 'lumen.preswitch': init-bottom runs AFTER mountroot() (so all the Halium
+# Android-image / binder / overlay setup is done) and BEFORE switch_root. If
+# this brings up the telnet rescue, the hang is in systemd; if the boot never
+# gets here, the hang is in the initrd's mountroot (Android setup).
+cat > "$work/ovl/scripts/init-bottom/lumen-preswitch" <<'PSW'
+#!/bin/sh
+[ "$1" = prereqs ] && exit 0
+grep -qw lumen.preswitch /proc/cmdline || exit 0
+echo "lumen-preswitch: reached init-bottom (mountroot done), opening telnet" > /dev/kmsg
+. /scripts/panic/telnet
+PSW
+chmod 755 "$work/ovl/scripts/init-bottom/lumen-preswitch"
+{ printf '%s\n' '/scripts/init-bottom/lumen-debug "$@"' '/scripts/init-bottom/lumen-preswitch "$@"'
   cat "$work/src/scripts/init-bottom/ORDER" 2>/dev/null; } > "$work/ovl/scripts/init-bottom/ORDER"
 
 (cd "$work/ovl" && find . -mindepth 1 | sort | cpio -o -H newc --owner=0:0 --quiet | gzip -9n) > "$work/overlay.cpio.gz"
