@@ -30,6 +30,26 @@ mkdir -p "$work/src" "$work/ovl/scripts"
 
 # Replace the fixed 1 s sleep after module loading with a bounded wait.
 cp "$work/src/scripts/halium" "$work/ovl/scripts/halium"
+
+# Make tell_kmsg ALSO append to a persistent trace file on userdata (mounted at
+# /tmpmnt during mountroot), so if the initrd hangs, the last marker written to
+# disk shows exactly where. Read /lumen-initrd-trace.log on userdata via rescue.
+python3 - "$work/ovl/scripts/halium" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+old = ('tell_kmsg() {\n'
+       '\t# Echos a string into /dev/kmsg, ignoring errors.\n'
+       '\techo "initrd: $1" >/dev/kmsg || true\n}')
+new = ('tell_kmsg() {\n'
+       '\t# Echos a string into /dev/kmsg, ignoring errors.\n'
+       '\techo "initrd: $1" >/dev/kmsg || true\n'
+       '\t[ -w /tmpmnt ] && echo "$(cat /proc/uptime 2>/dev/null | cut -d. -f1)s: $1" >> /tmpmnt/lumen-initrd-trace.log 2>/dev/null || true\n'
+       '\tsync 2>/dev/null || true\n}')
+if s.count(old) != 1:
+    sys.exit("tell_kmsg definition not found exactly once")
+open(p, "w").write(s.replace(old, new))
+PY
 patch=$(cat <<EOF
 	tell_kmsg "Finished loading kernel modules"
 	# Lumen: UFS probes asynchronously on Tensor; wait for userdata (max ${WAIT_S}s).
