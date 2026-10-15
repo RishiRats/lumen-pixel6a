@@ -133,6 +133,21 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     app.setOrganizationName("Lumen");
     app.setApplicationName("shell-spike");
+    // Qt builds its icon search paths from XDG_DATA_DIRS, and the shell runs as
+    // a system service with none set, so it had only ":/icons" and every app
+    // icon came back null -- every tile and app-list entry was blank. Measured
+    // on device: QIcon::themeSearchPaths() == (":/icons"), while loading the
+    // same SVG by path worked. (Rendering them also needs qt6-svg-plugins;
+    // without it Qt has no SVG image format at all.)
+    QStringList iconPaths = QIcon::themeSearchPaths();
+    const QString dataDirs = qEnvironmentVariable("XDG_DATA_DIRS",
+                                                  QStringLiteral("/usr/local/share:/usr/share"));
+    for (const QString &dir : dataDirs.split(QLatin1Char(':'), Qt::SkipEmptyParts))
+        iconPaths << dir + QStringLiteral("/icons");
+    iconPaths << QDir::homePath() + QStringLiteral("/.local/share/icons");
+    iconPaths.removeDuplicates();
+    QIcon::setThemeSearchPaths(iconPaths);
+
     if (QIcon::themeName().isEmpty())
         QIcon::setThemeName("Adwaita");
     QIcon::setFallbackThemeName("hicolor");
