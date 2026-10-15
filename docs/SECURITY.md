@@ -46,6 +46,7 @@
 4. **Unofficial clients** (bridges) carry a small account-ban risk with Meta and Discord.
 5. **The custom shell is new, unaudited privileged code.** As the compositor and lock screen, a bug in it can expose every app's input and display. Keep it small, review auth and input code carefully, and prefer reusing proven components (PAM, Lomiri's greeter patterns) over writing them.
 6. **Optional Android compatibility (if ever added)** would be the largest attack surface — must stay off by default, sandboxed, and started on demand.
+7. **The Halium container shares the host pid namespace** (`lxc.namespace.clone = mnt uts net`, DECISIONS 022). It is not a sandbox: Android's `init` and every vendor HAL run as root in the host pid namespace, so they can see and signal host processes (including `lumen-shell`), and host processes can see and signal them. This is forced, not chosen — `mali_kbase` NULL-dereferences and oopses the kernel when a GPU client lives in a non-init pid namespace, so a private pid namespace makes the GPU unusable. It also has no ipc or user namespace, because `SYSVIPC` and `USER_NS` are KMI poison on Tensor (DECISIONS 021). Mitigate with what is left: keep `mnt`/`uts`/`net` cloned, drop capabilities the container does not need (`sys_boot` is already dropped), confine it with AppArmor, and treat the container as a hostile-but-necessary root process rather than an isolated one. Revisiting requires building `mali_kbase` from source.
 
 ## Rules
 - Any change affecting a control above must update this table.

@@ -150,3 +150,53 @@ Desk research only. Nothing has been tested on the device yet.
 Re-enable it once the composer HAL stops crashing.
 
 **Open:** with the GPU modules loaded and `/dev/mali0` present, starting the container still reset the phone (2026-10-15 02:35). Unproven whether that is a panic in a freshly loaded vendor module or init finding another reboot path; `/sys/fs/pstore` was empty afterwards because later `adb reboot bootloader` calls overwrote the reason. Next time, read pstore *before* any other reboot.
+
+### 022 — The Android container runs in the HOST pid namespace (mali_kbase find_vpid bug) (2026-10-15)
+**The bug that reset the phone on every container start is in `mali_kbase`, not in the modem, the
+HALs or our module loading.** Caught by streaming `dmesg -w` off the phone during a start:
+
+    CPU: 4 PID: 23217 Comm: gpu_probe   Hardware name: GS101 BLUEJAY MP 1.0
+    Unable to handle kernel NULL pointer dereference at virtual address 0000000000000838
+    pc : gpu_dvfs_kctx_init+0x50/0x1e8 [mali_kbase]
+    Call trace: gpu_dvfs_kctx_init -> gpu_pixel_kctx_init -> kbasep_platform_context_init
+
+Disassembling the device's own `/mnt/vendor_dlkm/lib/modules/mali_kbase.ko` (base `0x6f96c`) names
+the faulting field exactly:
+
+    +0x38  ldr  w0, [x9]          load the stored client pid
+    +0x44  bl   find_get_pid      -> x19 = 0 (NULL)
+    +0x48  mov  x8, x0            get_pid_task(NULL, ...) = NULL     <- lr
+    +0x50  ldr  x9, [x8, #2104]   task->real_cred  (2104 = 0x838)    <- pc, faults
+           ldr  w23, [x9, #4]     cred->uid
+
+i.e. per-UID GPU metrics doing `uid = get_pid_task(find_get_pid(kctx->tgid))->real_cred->uid`
+with **no NULL check**. `mali_kbase` does not import `__task_pid_nr_ns`, so it cannot be storing a
+namespace-local pid — it stores the **global** `current->tgid`. But `find_get_pid()` is
+`get_pid(find_vpid(nr))`, and `find_vpid()` resolves in `task_active_pid_ns(current)`. **A global
+pid looked up namespace-relatively matches only in the init pid namespace.**
+
+Proved with a 30-line kbase client (`KBASE_IOCTL_VERSION_CHECK` + `SET_FLAGS`, ioctl type `0x80`,
+not `'K'` — the wrong type lands in kbase's pre-handshake `default:` and returns `EPERM`):
+- host pid namespace → `VERSION_CHECK ok: 11.0`, `SET_FLAGS ok`, kctx created, phone fine;
+- under `unshare --pid --fork` → the phone wedges (new `fork()`s hang, then watchdog reset).
+
+**Decision: the Android container gets no pid namespace** — `lxc.namespace.clone = mnt uts net`,
+superseding item 1 of DECISIONS 021. Nothing ever needed `pid`: upstream Droidian sets no
+`lxc.namespace.clone` at all, and we only enumerated the namespaces to exclude `ipc`. Any container
+process opening `/dev/mali0` hits this, so a private pid namespace makes the GPU unusable — this is
+not a `gpu_probe` quirk to work around.
+
+**Result:** container `State: RUNNING`, 479 processes, `getprop ro.product.device` = `bluejay`,
+**~3.5 h continuous uptime with zero oopses** (71,945 streamed kernel lines, no `Unable to handle
+kernel`). `gpu_probe` now runs instead of crashing the kernel; it is SIGKILLed by Android init after
+~4.8 s as a slow oneshot, which is an ordinary userspace problem.
+
+**Cost:** the container shares the host pid namespace, so Android processes are visible to (and
+signalable from) the host and vice versa — recorded in `docs/SECURITY.md`. Also seen and *not* the
+cause: `mali 1c500000.mali: _find_key: OPP table not found (-19)` at probe (Pixel DVFS takes its
+frequency table from ECT — 848 MHz … 151 MHz — not from an OPP table), and `gpu_cooling` /
+`mali_kbase` failing their first load pass on `cal_asv_*` / `pixel_mgm_slc_*` until `cmupmucal` and
+`mali_pixel` are in, which the multi-pass loader (DECISIONS 020) already handles.
+
+**If the pid namespace is ever wanted back**, the only real fix is building `mali_kbase` from
+source (`google-modules/gpu`) with a NULL check, or storing/looking up the pid consistently.

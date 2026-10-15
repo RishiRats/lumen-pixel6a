@@ -77,7 +77,16 @@ if ! grep -q "Lumen:" "$cfg"; then
 # by default, which fails with "Invalid argument - Failed to clone a new set of
 # namespaces", so name the namespaces explicitly. Android uses binder, not
 # SysV IPC, so nothing is lost. (lxc.namespace.keep did NOT work; this does.)
-lxc.namespace.clone = mnt pid uts net
+#
+# Lumen: and NO pid namespace either (DECISIONS 022). mali_kbase stores the GPU
+# client's GLOBAL tgid in the kbase context, then looks it up with
+# find_get_pid(), which is get_pid(find_vpid(nr)) -- resolved in the CALLER's
+# pid namespace. Those agree only in the init pid namespace. Inside one, the
+# lookup returns NULL and the Pixel platform glue dereferences it unchecked:
+#   gpu_dvfs_kctx_init+0x50  ldr x9, [x8, #2104]   x8 = NULL  -> kernel oops
+# which is what reset the phone on every container start. Any container process
+# opening /dev/mali0 hits it, so the GPU is unusable with a private pid ns.
+lxc.namespace.clone = mnt uts net
 
 # Lumen: lxc.autodev = 0 over a bare tmpfs /dev leaves no device nodes, so LXC
 # cannot set up init's stdio -- "Can't open /dev/null", then init dies on

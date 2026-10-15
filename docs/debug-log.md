@@ -154,3 +154,27 @@ on `userdata`. Options, best first:
 `kernel/lumen_defconfig` already excludes all three); they pin ACK `android14-6.1-2026-06_r7`;
 their debug image gets an **adb shell inside the initramfs**, which is a far better channel than
 our NCM/telnet rescue (3 of 14 boots tonight).
+
+## 2026-10-15 — the container resets were a mali_kbase NULL deref (DECISIONS 022)
+Root cause of every "the container resets the phone": `mali_kbase` stores the GPU client's **global**
+tgid, then resolves it with `find_get_pid()` → `find_vpid()`, which is **namespace-relative**. In the
+container's own pid namespace the lookup returns NULL and the Pixel glue dereferences it:
+`gpu_dvfs_kctx_init+0x50`, `ldr x9, [x8, #2104]` (`task->real_cred`), fault address `0x838`.
+Fix: `lxc.namespace.clone = mnt uts net` (no pid ns). Container then ran ~3.5 h, zero oopses.
+
+Method notes worth keeping:
+- **Disassembling the vendor .ko answers "which field is NULL"** without any source:
+  `aarch64-linux-gnu-objdump -t mali_kbase.ko` for the symbol, then `-d --start-address=...`, and map
+  the oops's `pc`/`lr` offsets onto it. `-r` names the called functions via relocations.
+  The fault address in the oops (here `0x838` = 2104) confirms the exact struct field.
+- **Checking which symbols a module imports is evidence too**: no `__task_pid_nr_ns` in `*UND*`
+  ⇒ it cannot be using `task_tgid_vnr()` ⇒ it stores the global pid.
+- kbase's ioctl type is **`0x80`**, not `'K'`. A wrong type returns `EPERM` (not `ENOTTY`) because
+  kbase's pre-handshake path has a `default: return -EPERM`.
+- **Give the `dmesg -w` stream a longer timeout than the experiment.** One inconclusive reset cost
+  us the evidence: the stream's own 70 s `timeout` expired at 411.6 s, the exact second the phone
+  wedged, so nothing was captured.
+- `find / -xdev` will NOT find vendor modules — `vendor_dlkm` is a separate mount
+  (`/mnt/vendor_dlkm/lib/modules`).
+- Not the cause, don't chase again: `_find_key: OPP table not found (-19)` at mali probe (Pixel DVFS
+  uses ECT, not OPP), and no mali/gpu module parameters exist in `/proc/bootconfig` or `/proc/cmdline`.
