@@ -213,3 +213,22 @@ restart loop every ~5 s. Both because our `vendor_a` mount hid Droidian's `/usr/
 - `grep -iE "ion"` matches `ACTION==` in udev rules — a grep that "matches everything" was my own bug.
 - Writing a file as root via an ssh `sudo cmd > file` redirect leaves it `root:root 0600`, and the next
   run of the same command then fails with "Permission denied" on its own output file.
+
+## 2026-10-15 — display bring-up: the bits that bite
+- **wlroots' gamma LUT poisons the hardware.** phoc sets a `GAMMA_LUT`; this DPU applies it in its
+  **regamma** block and gets it wrong, and regamma *stays enabled after phoc exits*. Any client that
+  runs afterwards inherits mangled colour. Check with
+  `head /sys/kernel/debug/dri/0/crtc-0/dqe/regamma/dump` (`regamma on` is the tell) and bypass with
+  `echo Y > /sys/kernel/debug/dri/0/crtc-0/dqe/force_disabled`. This is why the colour bug seemed to
+  come and go at random for a whole session.
+- **A DQE result is only valid in the state it was measured in.** "force_disabled changes nothing"
+  was true *while every block was already off*, and it wrongly eliminated the DQE for hours.
+- **phosh after our shell: SIGHUP.** Qt's eglfs takes VT7; phosh.service then dies with
+  `ExecStart=capsh ... (code=killed, signal=HUP)` because of `TTYPath=/dev/tty7` +
+  `StandardInput=tty-fail`. Lighting the panel first does not help. A reboot clears it; phosh starts
+  fine on a fresh boot.
+- **phosh blanks the panel on idle** (`decon_disable`, `bl_power=4`) and the power key does not wake
+  it — the key does not reach phoc. `gsettings set org.gnome.desktop.session idle-delay 0` stops it.
+- **The phone discharges while plugged in** until
+  `echo 1500000 > /sys/class/power_supply/main-charger/current_max` (−386 mA becomes +970 mA).
+  Nothing negotiates USB-PD without Android's Type-C HAL. `usb/current_max` is read-only.
