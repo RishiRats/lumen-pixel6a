@@ -178,10 +178,23 @@ WaylandCompositor {
     }
 
     // window app_id → desktop id (they usually match; StartupWMClass covers the rest)
+    //
+    // Defensive on purpose: a row whose window is already gone used to throw
+    // "Cannot read property 'toplevel' of null" here, and because launch()
+    // calls this first, the exception aborted the launch before the splash --
+    // tapping a tile did nothing at all, with no clue on screen.
     function indexOfApp(appId) {
-        for (let i = 0; i < apps.count; ++i) {
-            const winId = apps.get(i).surf.toplevel.appId
-            if (winId === appId || appModel.get(winId).appId === appId) return i
+        for (let i = apps.count - 1; i >= 0; --i) {
+            const surf = apps.get(i).surf
+            const toplevel = surf ? surf.toplevel : null
+            if (!toplevel) {
+                appClosed(i)   // stale row: the client went away without a signal
+                continue
+            }
+            const winId = toplevel.appId
+            const entry = winId ? appModel.get(winId) : null
+            if (winId === appId || (entry && entry.appId === appId))
+                return i
         }
         return -1
     }
@@ -454,7 +467,8 @@ WaylandCompositor {
                             revealed = true
                             revealFallback.stop()
                             if (comp.launchedAt) {
-                                console.warn("lumen: " + model.surf.toplevel.appId + " visible "
+                                console.warn("lumen: " + (model.surf && model.surf.toplevel
+                                                          ? model.surf.toplevel.appId : "?") + " visible "
                                             + (Date.now() - comp.launchedAt) + " ms after tap"
                                             + (fullSize ? "" : " (not full size)"))
                                 comp.launchedAt = 0
@@ -559,7 +573,7 @@ WaylandCompositor {
                         height: cards.height
 
                         Text {
-                            text: model.surf ? model.surf.toplevel.title : ""
+                            text: (model.surf && model.surf.toplevel) ? model.surf.toplevel.title : ""
                             color: "white"
                             font.pixelSize: 16
                             elide: Text.ElideRight
@@ -587,7 +601,8 @@ WaylandCompositor {
                                 drag { target: frame; axis: Drag.YAxis; minimumY: -win.height; maximumY: 32 }
                                 onClicked: comp.openApp(index)
                                 onReleased: {
-                                    if (frame.y < -120) model.surf.toplevel.sendClose()
+                                    if (frame.y < -120 && model.surf && model.surf.toplevel)
+                                        model.surf.toplevel.sendClose()
                                     frame.y = 32
                                 }
                             }

@@ -263,3 +263,29 @@ restart loop every ~5 s. Both because our `vendor_a` mount hid Droidian's `/usr/
 - **The shell is a systemd service now:** `systemctl restart lumen-shell` after installing a build,
   and read it with `journalctl -u lumen-shell -f`. `/tmp/shell.log` only exists for manual runs via
   `run-shell.sh`.
+
+## 2026-10-15 (evening) — using the phone as a phone: what broke
+- **A stale window row stopped every app from launching.** `indexOfApp()` dereferenced
+  `apps.get(i).surf.toplevel`, and one row whose client had gone threw
+  `TypeError: Cannot read property 'toplevel' of null`. Because `launch()` calls it first, the
+  exception aborted the launch *before* the splash: tapping a tile did nothing at all, with no clue
+  on screen. Lesson: in QML, an exception in a function called from a signal handler is swallowed
+  into a log line, so "nothing happens" is a plausible symptom of a thrown error. Check the journal
+  for `TypeError` before assuming the launch path is wrong.
+- **Firefox needs three prefs to be usable with a touchscreen**
+  (`/usr/lib/firefox/defaults/pref/lumen-mobile.js`): `dom.w3c_touch_events.enabled=1` (without it a
+  touch drag arrives as a mouse drag and *selects text* instead of scrolling -- the "finicky, at most
+  it highlights" behaviour), `widget.wayland.text-input-v3.enabled=true` (without it Firefox never
+  asks for a keyboard, so tapping a text box does nothing), and a mobile `general.useragent.override`
+  plus `zoom.defaultPercent` (desktop pages laid out for 540 CSS px look tiny).
+- **Settings took 13-25 s to appear and it was not rendering.** `cc-wwan-panel` blocks on a
+  `org.freedesktop.ModemManager1` D-Bus activation that times out after 25 s. ModemManager is
+  installed and enabled but `failed`, because it `Requires=ofono.service`, which sits in `activating`
+  for ever (Droidian's RIL path). Masked ModemManager for now -- `systemctl unmask ModemManager`
+  when the modem is actually worked on.
+- **Wi-Fi needs the Android container.** With it stopped, `wlan0` exists but scans nothing. Start it
+  with `sudo /usr/local/sbin/lumen-android-prepare && sudo lxc-start -n android -d` (527 services,
+  9 networks scanned). It is deliberately not started at boot (DECISIONS 025).
+- **Every reboot burns a boot-slot retry.** `fastboot flash boot` clears the slot's successful flag
+  and Lumen never runs Android's `bootctl mark-boot-successful`, so `slot-retry-count:a` counts down
+  (seen at 1) and then the bootloader drops to fastboot. `fastboot --set-active=a` resets it.
