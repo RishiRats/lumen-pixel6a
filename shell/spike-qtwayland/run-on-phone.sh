@@ -81,7 +81,16 @@ SHIM=/usr/local/lib/lumen-drm-shim.so
 mkdir -p /run/user/0 && chmod 700 /run/user/0
 cd "$(dirname "$0")" || exit 1
 
+# Scaling. The panel is 1080x2400 real pixels; at scale 1 the shell's own UI is
+# unreadably small and, worse, clients are told they have a 1080-wide logical
+# display, so libadwaita lays every app out in its desktop form. Qt renders the
+# shell at 2x (logical 540x1200) and we advertise the same scale on the output,
+# so apps see 540x1200 dp -- under libadwaita's 600 dp breakpoint, which is what
+# gives them their phone layout -- and still render at native resolution.
 exec env ${SHIM:+LD_PRELOAD=$SHIM} \
+    QT_SCALE_FACTOR=2 \
+    QT_IM_MODULE=qtvirtualkeyboard \
+    LUMEN_SPIKE_OUTPUT_SCALE=2 \
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
     QT_QPA_EGLFS_KMS_ATOMIC="$ATOMIC" \
     XDG_RUNTIME_DIR=/run/user/0 \

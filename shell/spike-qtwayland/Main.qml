@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.VirtualKeyboard
 import QtQuick.Window
 import QtWayland.Compositor
 import QtWayland.Compositor.XdgShell
@@ -17,9 +18,58 @@ WaylandCompositor {
     property color accent: "#0050ef"   // WP "cobalt"
     property int editIndex: -1
     property real launchedAt: 0        // set while a launch is pending; also for timing
+    property string pendingApp: ""     // app we launched that has not drawn yet
     property bool splashVisible: false // WP-style splash while an app starts
     property string splashIcon: ""
     property bool skipTurn: false      // app replaces the splash without a second turnstile         // tile in edit mode (long-pressed), or -1
+
+    // ---- status bar / notifications ---------------------------------------
+    // The 6a's front camera is a hole punch in the middle of the top edge, so
+    // the top `topInset` of the screen is the status bar's and nothing -- ours
+    // or an app's -- is laid out under the camera.
+    property int topInset: 28
+    property int punchWidth: 64
+    property bool panelOpen: false
+    property bool panelDragging: false
+    property real panelDragY: 0
+    // the notification currently shown as a banner, 0 for none
+    property int toastId: 0
+    property string toastSummary: ""
+    property string toastBody: ""
+
+    ListModel { id: notifModel }   // newest first; fed by the shell's own server
+
+    Connections {
+        target: notifier
+        // NB: "transient" is a reserved word in QML's parser, hence isTransient.
+        function onReceived(id, appName, icon, summary, body, urgency, isTransient, expireTimeout) {
+            if (!isTransient) {
+                for (var i = 0; i < notifModel.count; ++i) {   // Notify() can replace
+                    if (notifModel.get(i).nid === id) { notifModel.remove(i); break }
+                }
+                notifModel.insert(0, { nid: id, appName: appName, icon: icon || "",
+                                       summary: summary, body: body, urgency: urgency })
+            }
+            if (!comp.panelOpen) {
+                comp.toastId = id
+                comp.toastSummary = summary || appName
+                comp.toastBody = body
+                toastTimer.restart()
+            }
+        }
+        function onClosed(id, reason) {
+            for (var i = 0; i < notifModel.count; ++i)
+                if (notifModel.get(i).nid === id) { notifModel.remove(i); break }
+            if (comp.toastId === id) comp.toastId = 0
+        }
+    }
+    Timer { id: toastTimer; interval: 5000; onTriggered: comp.toastId = 0 }
+
+    function dismissNotification(id) { notifier.close(id, 2) }   // 2 = dismissed by the user
+    function clearNotifications() {
+        while (notifModel.count > 0)
+            notifier.close(notifModel.get(0).nid, 2)
+    }
 
     // ---- pinned tiles (persisted) -----------------------------------------
 
@@ -106,12 +156,14 @@ WaylandCompositor {
         splashIcon = appModel.get(appId).icon ?? ""
         splashVisible = true          // instant feedback; GTK apps take ~0.5 s to draw
         launchedAt = Date.now()
+        pendingApp = appId
         launcher.launch(exec)
         launchTimeout.restart()
     }
 
     function openApp(i) {
         launchTimeout.stop()
+        pendingApp = ""
         current = i
         swingTiles(true)
         if (splashVisible) {          // app appears under the splash, which fades out
@@ -167,7 +219,8 @@ WaylandCompositor {
 
     Timer {   // app never showed a window: don't leave the user on a black screen
         id: launchTimeout
-        interval: 8000
+        interval: 40000   // llvmpipe + the cairo renderer: a cold GTK app on
+                          // the phone needs far longer than the laptop's 0.5 s
         onTriggered: if (comp.splashVisible) comp.goHome()
     }
     Timer {   // dev aid, see LUMEN_SPIKE_LAUNCH in main.cpp
@@ -190,6 +243,14 @@ WaylandCompositor {
     // ---- screen -----------------------------------------------------------
 
     WaylandOutput {
+        // Advertise a scaled output. At scale 1 the panel is a 1080-wide
+        // logical display, which libadwaita reads as a tablet and lays out
+        // every app in its desktop form -- that is why Settings looked like
+        // the desktop version while Phosh (which advertises scale 2) got the
+        // mobile one. 1080/2 = 540 dp, under libadwaita's 600 dp breakpoint.
+        // GTK only honours integer buffer scales, so this stays an integer and
+        // clients still render at native resolution.
+        scaleFactor: outputScale
         sizeFollowsWindow: true
         window: Window {
             id: win
@@ -203,6 +264,7 @@ WaylandCompositor {
             ListView {   // start ⇄ app list, side by side like WP
                 id: pager
                 anchors.fill: parent
+                anchors.topMargin: comp.topInset
                 orientation: ListView.Horizontal
                 snapMode: ListView.SnapOneItem
                 highlightRangeMode: ListView.StrictlyEnforceRange
@@ -289,9 +351,10 @@ WaylandCompositor {
                 }
             }
 
-            Item {   // app layer: the current app, full screen
+            Item {   // app layer: the current app, below the status bar
                 id: appView
                 anchors.fill: parent
+                anchors.topMargin: comp.topInset
                 property real turn: comp.view === "app" ? 0 : 1
                 Behavior on turn {
                     enabled: !comp.skipTurn
@@ -314,6 +377,11 @@ WaylandCompositor {
                         shellSurface: model.surf
                         anchors.fill: parent
                         visible: index === comp.current
+                        // Be explicit: the app gets pointer, touch and keyboard.
+                        inputEventsEnabled: true
+                        touchEventsEnabled: true
+                        focusOnClick: true
+                        focus: index === comp.current
                         onSurfaceDestroyed: comp.appClosed(index)
                         // Apps that keep running in the background (GNOME Software,
                         // Weather...) only hide their window on close: the window role
@@ -326,8 +394,14 @@ WaylandCompositor {
                         property bool revealed: false
                         readonly property bool fullSize: surface !== null && surface.hasContent
                             && surface.destinationSize.width >= win.width
-                            && surface.destinationSize.height >= win.height
-                        onFullSizeChanged: if (fullSize) reveal()
+                            && surface.destinationSize.height >= win.height - comp.topInset
+                        onFullSizeChanged: {
+                            console.warn("lumen: fullSize=" + fullSize
+                                + " hasContent=" + (surface !== null && surface.hasContent)
+                                + " size=" + (surface ? surface.destinationSize.width + "x"
+                                                      + surface.destinationSize.height : "none"))
+                            if (fullSize) reveal()
+                        }
                         function reveal() {
                             if (revealed) return
                             revealed = true
@@ -340,7 +414,13 @@ WaylandCompositor {
                                 comp.openApp(index)
                             } else if (comp.view === "app") {
                                 comp.openApp(index)   // e.g. the app opened a second window
-                            }   // else: user went home meanwhile; it waits in recents
+                            } else if (comp.view === "start" && comp.pendingApp !== "") {
+                                // It drew after the splash timed out. The user is
+                                // sitting on the start screen waiting for it, so
+                                // show it instead of parking it in recents.
+                                comp.pendingApp = ""
+                                comp.openApp(index)
+                            }   // else: user moved on; it waits in recents
                         }
                         Timer {   // for apps that can't fill the screen (fixed size)
                             id: revealFallback
@@ -357,7 +437,8 @@ WaylandCompositor {
                             target: model.surf.toplevel
                             function onMaximizedChanged() {
                                 if (!target.maximized)
-                                    target.sendMaximized(Qt.size(win.width, win.height))
+                                    target.sendMaximized(Qt.size(win.width,
+                                                                  win.height - comp.topInset))
                             }
                         }
                     }
@@ -477,6 +558,110 @@ WaylandCompositor {
                 visible: comp.view !== "recents"
             }
 
+            // ---- status bar, notification banner, notification panel ----
+
+            StatusBar {
+                id: statusBar
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                height: comp.topInset
+                z: 50
+                punchWidth: comp.punchWidth
+                accent: comp.accent
+                battery: sysStatus.battery
+                charging: sysStatus.charging
+                showHint: topEdge.pressed
+                visible: notifPanel.y + notifPanel.height < 2
+            }
+
+            Rectangle {   // banner for a notification that just arrived
+                id: toast
+                anchors { left: parent.left; right: parent.right }
+                height: comp.topInset + 46
+                y: comp.toastId > 0 && !comp.panelOpen ? 0 : -height
+                color: comp.accent
+                z: 60
+                Behavior on y { NumberAnimation { duration: 220; easing.type: Easing.OutQuad } }
+
+                Column {
+                    anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+                              leftMargin: 14; rightMargin: 14; bottomMargin: 8 }
+                    spacing: 1
+                    Text {
+                        width: parent.width
+                        color: "white"; elide: Text.ElideRight
+                        font { pixelSize: 14; weight: Font.DemiBold }
+                        text: comp.toastSummary
+                    }
+                    Text {
+                        width: parent.width
+                        color: "white"; opacity: 0.85; elide: Text.ElideRight
+                        font.pixelSize: 12
+                        text: comp.toastBody.replace(/<[^>]*>/g, "")
+                        visible: text !== ""
+                    }
+                }
+                MouseArea {   // tap the banner to see the whole list
+                    anchors.fill: parent
+                    onClicked: { comp.toastId = 0; comp.panelOpen = true }
+                }
+            }
+
+            NotificationPanel {
+                id: notifPanel
+                anchors { left: parent.left; right: parent.right }
+                height: parent.height
+                z: 70
+                accent: comp.accent
+                topInset: comp.topInset
+                punchWidth: comp.punchWidth
+                battery: sysStatus.battery
+                charging: sysStatus.charging
+                model: notifModel
+                y: comp.panelDragging ? comp.panelDragY : (comp.panelOpen ? 0 : -height)
+                Behavior on y {
+                    enabled: !comp.panelDragging
+                    NumberAnimation { duration: 260; easing.type: Easing.OutQuad }
+                }
+                onDismiss: (id) => comp.dismissNotification(id)
+                onClearAll: comp.clearNotifications()
+                onCloseRequested: comp.panelOpen = false
+                onOpenSettings: {
+                    comp.panelOpen = false
+                    comp.launch("org.gnome.Settings", appModel.get("org.gnome.Settings").exec)
+                }
+            }
+
+            MouseArea {   // top edge: drag down for the notification panel
+                id: topEdge
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                height: comp.topInset
+                z: 75
+                enabled: !comp.panelOpen
+                preventStealing: true
+                property real startY: 0
+                onPressed: (m) => {
+                    startY = m.y
+                    comp.panelDragY = -notifPanel.height
+                    comp.panelDragging = true
+                    comp.toastId = 0
+                }
+                onPositionChanged: (m) => {
+                    comp.panelDragY = Math.min(0, -notifPanel.height + Math.max(0, m.y - startY))
+                }
+                onReleased: (m) => {
+                    comp.panelDragging = false
+                    comp.panelOpen = (m.y - startY) > 10
+                }
+            }
+
+            InputPanel {   // Qt Virtual Keyboard, driven by zwp_text_input_v3
+                id: inputPanel
+                anchors { left: parent.left; right: parent.right }
+                y: active ? parent.height - height : parent.height
+                z: 80
+                Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
+            }
+
             MouseArea {   // bottom edge: swipe up = home, swipe up and hold = recents
                 id: bottomEdge
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
@@ -543,10 +728,18 @@ WaylandCompositor {
 
     XdgShell {
         onToplevelCreated: (toplevel, xdgSurface) => {
-            toplevel.sendMaximized(Qt.size(win.width, win.height))
+            console.warn("lumen: toplevel created appId=" + toplevel.appId)
+            toplevel.sendMaximized(Qt.size(win.width, win.height - comp.topInset))
             apps.append({ surf: xdgSurface })   // shown once its delegate says it's ready
             if (shotPath) shotTimer.restart()
         }
     }
     XdgDecorationManagerV1 { preferredMode: XdgToplevel.ServerSideDecoration }
+
+    // Without these the compositor only offers Qt's own private text-input
+    // protocol, so a GTK client sees no zwp_text_input_manager_v3, never asks
+    // for an input panel, and tapping a text field does nothing. v2 as well,
+    // for clients that have not moved to v3.
+    TextInputManagerV3 {}
+    TextInputManager {}
 }
