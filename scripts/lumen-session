@@ -35,15 +35,27 @@ lumen)
     sleep 2
     systemctl reboot
     ;;
+container)
+    # Wi-Fi, bluetooth and the other HALs live in the Android container, and it
+    # is deliberately not started at boot: a HAL failing fatally at boot once
+    # rebooted the phone into recovery (DECISIONS 025). So it is started by
+    # hand, after the session is up.
+    /usr/local/sbin/lumen-android-prepare
+    lxc-start -n android -d
+    sleep 15
+    echo "android pids: $(pgrep -c -f /system/bin/init)"
+    nmcli -t -f DEVICE,STATE dev status | grep -E '^wlan' || true
+    ;;
 status)
     echo "default target: $(systemctl get-default)"
+    echo "android:        $(pgrep -c -f /system/bin/init) pids (Wi-Fi needs it; 'lumen-session container')"
     echo "lumen-shell:    $(systemctl is-enabled lumen-shell.service 2>&1) / $(systemctl is-active lumen-shell.service 2>&1)"
     echo "phosh:          $(systemctl is-enabled phosh.service 2>&1) / $(systemctl is-active phosh.service 2>&1)"
     echo "charger limit:  $(cat /sys/class/power_supply/main-charger/current_max) uA"
     echo "battery:        $(cat /sys/class/power_supply/battery/capacity)% $(cat /sys/class/power_supply/battery/status)"
     ;;
 *)
-    echo "usage: lumen-session {phosh|lumen|status}"
+    echo "usage: lumen-session {phosh|lumen|container|status}"
     exit 1
     ;;
 esac

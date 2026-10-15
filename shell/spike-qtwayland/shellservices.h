@@ -17,6 +17,7 @@
 #include <QKeyEvent>
 #include <QPointer>
 #include <QSet>
+#include <QQuickWindow>
 #include <QTimer>
 #include <QVariantMap>
 
@@ -26,7 +27,9 @@
 #include <QWaylandCompositorExtension>
 #include <QWaylandInputMethodControl>
 #include <QWaylandSeat>
+#include <QWaylandQuickItem>
 #include <QWaylandSurface>
+#include <QWaylandView>
 #include <QtWaylandCompositor/private/qwaylandsurface_p.h>
 
 // org.freedesktop.Notifications. Apps on the shell's private session bus call
@@ -488,5 +491,108 @@ public:
             if (guard)
                 QWaylandSurfacePrivate::get(guard)->role = nullptr;
         });
+    }
+};
+
+// Screenshots on demand, so the phone's screen can be inspected from a laptop
+// over SSH instead of described by hand. Writing /tmp/lumen-shot-request makes
+// the shell save /tmp/lumen-shot.png (the compositor's own frame, so it
+// includes every client surface).
+//
+// This is a development aid on privileged code: it grabs whatever is on
+// screen, including the lock screen and any app, so it must not ship enabled
+// (docs/SECURITY.md -- screen capture belongs behind a portal with consent).
+// It only runs when LUMEN_SPIKE_SHOT_WATCH is set.
+class ScreenGrabber : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    Q_INVOKABLE void attach(QObject *windowObject)
+    {
+        m_window = qobject_cast<QQuickWindow *>(windowObject);
+        if (!m_window || qEnvironmentVariableIsEmpty("LUMEN_SPIKE_SHOT_WATCH"))
+            return;
+        connect(&m_poll, &QTimer::timeout, this, &ScreenGrabber::maybeGrab);
+        m_poll.start(700);
+        qWarning("lumen: screenshot watch on (touch /tmp/lumen-shot-request)");
+    }
+
+private slots:
+    void maybeGrab()
+    {
+        const QString request = QStringLiteral("/tmp/lumen-shot-request");
+        if (!QFile::exists(request))
+            return;
+        QFile::remove(request);
+        const QImage frame = m_window->grabWindow();
+        if (frame.isNull()) {
+            qWarning("lumen: grabWindow() returned nothing");
+            return;
+        }
+        const QString path = QStringLiteral("/tmp/lumen-shot.png");
+        if (frame.save(path))
+            qWarning("lumen: saved %s (%dx%d)", qPrintable(path), frame.width(), frame.height());
+        else
+            qWarning("lumen: could not save %s", qPrintable(path));
+    }
+
+private:
+    QQuickWindow *m_window = nullptr;
+    QTimer m_poll;
+};
+
+// Makes clients that ignore wl_touch usable with a finger.
+//
+// Firefox gets a complete, correctly placed touch sequence from us -- verified
+// on device: down/motion/up each followed by frame, at the logical coordinates
+// of the thing being tapped -- and does nothing with it, while a pointer click
+// at the same spot works. Rather than leave the browser unusable, the shell
+// translates touch for quirked clients the way a touchpad does: a tap becomes
+// a pointer click, a drag becomes scroll-wheel events.
+//
+// The mouse senders on QWaylandSeat are public but not Q_INVOKABLE, and
+// QWaylandQuickItem::view() is not a QML property, hence this bridge.
+class PointerFromTouch : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    Q_INVOKABLE void tap(QObject *itemObject, const QPointF &position)
+    {
+        QWaylandQuickItem *item = itemFor(itemObject);
+        QWaylandSeat *seat = seatFor(item);
+        if (!seat)
+            return;
+        seat->sendMouseMoveEvent(item->view(), position);
+        seat->sendMousePressEvent(Qt::LeftButton);
+        seat->sendMouseReleaseEvent(Qt::LeftButton);
+    }
+
+    Q_INVOKABLE void scroll(QObject *itemObject, const QPointF &position, int pixels)
+    {
+        QWaylandQuickItem *item = itemFor(itemObject);
+        QWaylandSeat *seat = seatFor(item);
+        if (!seat || pixels == 0)
+            return;
+        seat->sendMouseMoveEvent(item->view(), position);
+        // A wheel notch is 120 eighths-of-a-degree; a finger drag is in
+        // pixels, and dragging the content up must scroll down.
+        seat->sendMouseWheelEvent(Qt::Vertical, pixels * 4);
+    }
+
+private:
+    static QWaylandQuickItem *itemFor(QObject *object)
+    {
+        return qobject_cast<QWaylandQuickItem *>(object);
+    }
+
+    static QWaylandSeat *seatFor(QWaylandQuickItem *item)
+    {
+        if (!item || !item->view() || !item->compositor())
+            return nullptr;
+        return item->compositor()->defaultSeat();
     }
 };

@@ -736,3 +736,33 @@ the right thing to send upstream, but it means carrying a Qt fork for a four-lin
 private-member route needs no rebuild. Revisit if we end up needing `reposition` or popup grabs.
 
 **Verified:** 10 popover cycles, 0 protocol errors (it died on cycle 3 before), compositor alive.
+
+### 035 — Firefox ignores wl_touch, so the shell drives it with a pointer (2026-10-15)
+
+**Measurement, not guesswork.** Two tools were written to settle this without a finger on the glass:
+`tools-uinput-touch.c` (a uinput virtual touchscreen, pointer and keyboard, so input goes through the
+real path: evdev → libinput → Qt → hit test → client) and a screenshot-on-demand hook in the shell
+(`ScreenGrabber`, `LUMEN_SPIKE_SHOT_WATCH`). With those:
+
+- Firefox **receives** a complete, correctly placed touch sequence: `down`/`motion`/`up`, each
+  followed by `frame`, at the logical coordinates of the element being tapped, on its toplevel
+  surface. It also receives `wl_keyboard.enter` and `zwp_text_input_v3.enter`.
+- Tapping a button changes nothing on screen; the screenshot is byte-identical apart from the clock.
+- A **pointer click at the same coordinates works** (the page responded immediately).
+- Disabling APZ (`layers.async-pan-zoom.enabled=false`) changes nothing, so it is not APZ waiting on
+  a GPU.
+
+Nothing on our side is missing, so rather than ship an unusable browser, the shell translates input
+for quirked clients the way a touchpad does: a tap becomes a pointer click, a drag becomes
+scroll-wheel events (`PointerFromTouch` in `shellservices.h`, driven by a `MouseArea` over the app's
+item; `comp.pointerOnlyApps` holds the list). Verified on en.wikipedia.org: a drag scrolls the page,
+a tap follows a link.
+
+**Cost and exit.** This is a per-app quirk list, which is a maintenance burden and the kind of thing
+that rots. It is contained in two places (the list and the MouseArea), it only affects apps on the
+list, and it should be removed if Firefox's Wayland touch handling starts working -- the test is the
+one above: inject a tap with `lumen-touch tap X Y` and compare screenshots.
+
+Firefox also needs phone prefs (`/usr/lib/firefox/defaults/pref/lumen-mobile.js` and the profile's
+`user.js`): a mobile user agent, so pages are not laid out for a desktop at 540 CSS px (YouTube now
+serves its mobile site), and `zoom.defaultPercent` 140.

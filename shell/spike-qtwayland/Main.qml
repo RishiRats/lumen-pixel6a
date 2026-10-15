@@ -30,6 +30,9 @@ WaylandCompositor {
     property int topInset: 28
     property int punchWidth: 64
     property bool panelOpen: false
+    // Clients that receive touch and do nothing with it; driven with pointer
+    // events instead (DECISIONS 035).
+    readonly property var pointerOnlyApps: ["firefox", "Navigator", "org.mozilla.firefox"]
     property bool panelDragging: false
     property real panelDragY: 0
     // the notification currently shown as a banner, 0 for none
@@ -433,12 +436,20 @@ WaylandCompositor {
                     id: appRepeater
                     model: apps
                     ShellSurfaceItem {
+                        id: appItem
                         shellSurface: model.surf
                         anchors.fill: parent
                         visible: index === comp.current
+
+                        // Apps that ignore wl_touch (see PointerFromTouch in
+                        // shellservices.h) are driven with pointer events
+                        // instead: tap = click, drag = scroll wheel.
+                        readonly property string appId: (model.surf && model.surf.toplevel)
+                                                        ? model.surf.toplevel.appId : ""
+                        readonly property bool pointerQuirk: comp.pointerOnlyApps.indexOf(appId) >= 0
                         // Be explicit: the app gets pointer, touch and keyboard.
                         inputEventsEnabled: true
-                        touchEventsEnabled: true
+                        touchEventsEnabled: !pointerQuirk
                         focusOnClick: true
                         autoCreatePopupItems: true
                         focus: index === comp.current
@@ -483,6 +494,29 @@ WaylandCompositor {
                                 comp.openApp(index)
                             }   // else: user moved on; it waits in recents
                         }
+                        MouseArea {   // the translation layer for quirked apps
+                            anchors.fill: parent
+                            enabled: appItem.pointerQuirk
+                            visible: enabled
+                            preventStealing: true
+                            property real startY: 0
+                            property real lastY: 0
+                            property bool scrolling: false
+                            onPressed: (m) => { startY = m.y; lastY = m.y; scrolling = false }
+                            onPositionChanged: (m) => {
+                                if (!scrolling && Math.abs(m.y - startY) > 10)
+                                    scrolling = true
+                                if (scrolling) {
+                                    pointerFromTouch.scroll(appItem, Qt.point(m.x, m.y), m.y - lastY)
+                                    lastY = m.y
+                                }
+                            }
+                            onReleased: (m) => {
+                                if (!scrolling)
+                                    pointerFromTouch.tap(appItem, Qt.point(m.x, m.y))
+                            }
+                        }
+
                         Timer {   // for apps that can't fill the screen (fixed size)
                             id: revealFallback
                             interval: 700
@@ -856,6 +890,7 @@ WaylandCompositor {
         // Qt keeps a client's text-input state but never asks for a keyboard,
         // so the bridge watches the focused surface and drives the input panel.
         imBridge.attach(comp)
+        grabber.attach(win)   // dev aid: LUMEN_SPIKE_SHOT_WATCH, see shellservices.h
         launcher.startSession(comp.socketName)
         if (autoLaunch.length) autoTimer.start()
         pager.currentIndex = startPage

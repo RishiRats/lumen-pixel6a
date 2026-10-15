@@ -289,3 +289,21 @@ restart loop every ~5 s. Both because our `vendor_a` mount hid Droidian's `/usr/
 - **Every reboot burns a boot-slot retry.** `fastboot flash boot` clears the slot's successful flag
   and Lumen never runs Android's `bootctl mark-boot-successful`, so `slot-retry-count:a` counts down
   (seen at 1) and then the bootloader drops to fastboot. `fastboot --set-active=a` resets it.
+
+## 2026-10-15 (late) — two tools that ended the guessing
+- **`shell/spike-qtwayland/tools-uinput-touch.c`**: a uinput virtual touchscreen/pointer/keyboard.
+  `lumen-touch tap X Y`, `swipe X1 Y1 X2 Y2 ms`, `click X Y`, `key CODE`. Touch and swipe take
+  **device** coordinates (0..1079, 0..2399); the pointer takes **logical** ones (0..539, 0..1199),
+  because libinput maps an absolute device onto the screen while relative motion is in Qt's logical
+  pixels. Getting that wrong sends the click to the screen edge and looks exactly like "the client
+  ignores input".
+- **Screenshots on demand**: build with `LUMEN_SPIKE_SHOT_WATCH=1`, then `touch
+  /tmp/lumen-shot-request` and read `/tmp/lumen-shot.png`. This is what turned "Firefox is scaled
+  small" from a description into a measurement. It grabs the lock screen and any app, so it stays a
+  development aid behind an env var (docs/SECURITY.md).
+- **Comparing screenshots by md5 is a cheap oracle** for "did that input do anything?" -- but the
+  clock in the status bar changes every minute, so a difference is only meaningful if it is more than
+  that. Look at the image before concluding.
+- **A client launched from a shell prompt lands in recents, not the foreground**, so it receives no
+  input at all. Three separate "no touch" results were this mistake. Launch through the tile path
+  (`LUMEN_SPIKE_LAUNCH=<desktop id>`) before measuring input.
