@@ -307,3 +307,32 @@ restart loop every ~5 s. Both because our `vendor_a` mount hid Droidian's `/usr/
 - **A client launched from a shell prompt lands in recents, not the foreground**, so it receives no
   input at all. Three separate "no touch" results were this mistake. Launch through the tile path
   (`LUMEN_SPIKE_LAUNCH=<desktop id>`) before measuring input.
+
+## 2026-10-15 (night) — audio: how far it got, and what is actually wrong
+PulseAudio was crash-looping every few seconds, and systemd-coredump was burning two cores dumping
+it — that churn, not the GPU, was a real part of "the phone feels sluggish". Masked for now:
+`systemctl --global mask pulseaudio.service pulseaudio.socket` (undo with `unmask`).
+
+Three findings, in the order they were peeled off:
+
+1. **`library "libc.so" not found`** — the droid module loads the Android audio HAL through
+   libhybris, which needs bionic at `/apex/com.android.runtime`. `lumen-android-prepare` creates that
+   bind (apexd never activates the runtime apex on this port), but it was missing on this boot, so
+   *every* hybris client was broken, not just audio. Re-running prepare restored it and the HAL
+   started loading. **Check this first whenever a hybris client dies at startup:**
+   `mountpoint -q /apex/com.android.runtime`.
+2. **The HAL library name**: libhardware builds it from `ro.hardware`, which is `bluejay`, but the
+   vendor only ships `audio.primary.gs101.so` and Android's stub `audio.primary.default.so`. An
+   LD_PRELOAD answering `ro.hardware` with `gs101` did **not** change the outcome, so the selection is
+   not where it fails (hybris resolves the property inside bionic, not through the
+   `libandroid-properties` symbol we can interpose).
+3. **The real wall**: `droid-util.c: Failed to open audio hw device : Invalid argument (22)`. The HAL
+   loads and then refuses `adev_open`. On gs101 the audio HAL talks to the AoC (always-on compute)
+   audio service in the container; `audiosystem-passthrough` is running, but nothing is serving the
+   AIDL audio HAL. That is the next thing to chase: get `android.hardware.audio.service` (or the
+   AoC services) up inside the container and check `lshal` before touching PulseAudio again.
+
+Bluetooth is blocked on something simpler: `bluebinder` needs `/dev/vhci` and our kernel has no
+`hci_vhci` module (`CONFIG_BT_HCIVHCI` is off). The Android BT HAL *is* running in the container and
+`bluetoothd` is up, so a kernel rebuild with that option should be most of it — batch it with any
+other kernel change.
