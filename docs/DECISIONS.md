@@ -498,3 +498,47 @@ measurement. Note `BA24` and `RA24` behave identically, so the fourcc's channel 
 
 **Method note:** a true black frame and a dead panel are indistinguishable on OLED. Always confirm a
 colour result with a non-black frame.
+
+### 028 — The colour defect is NOT in the DPU: writeback proves the composition is byte-perfect (2026-10-15)
+After five hypotheses died (DECISIONS 027), the measurement that should have come first: this driver
+exposes a **writeback connector** (`card0-Writeback-1`, connector 158) which captures the *composed*
+frame into a buffer we can read numerically. `tools-drm-writeback.c` does the full atomic path by
+hand — client caps (`UNIVERSAL_PLANES`, `ATOMIC`, `WRITEBACK_CONNECTORS`), property lookup by name,
+a mode blob, one `DRM_IOCTL_MODE_ATOMIC` with `WRITEBACK_FB_ID` + `WRITEBACK_OUT_FENCE_PTR`, then
+waits on the fence.
+
+**Every patch comes back byte-for-byte correct**, including the ones the panel renders wrongly:
+
+    written                         captured by writeback
+    #0050ef   0, 80,239             b0=00 b1=50 b2=ef      exact
+    grey32   32, 32, 32             b0=20 b1=20 b2=20      exact
+    grey16   16, 16, 16             b0=10 b1=10 b2=10      exact
+    paleblue 200,200,255            b0=c8 b1=c8 b2=ff      exact
+
+and this is a real composition, not a copy: the source was **BA24, 1088 wide**, the capture is
+**RA24, 1080 wide**, so the DPP read the buffer, converted the format and cropped — all correctly.
+
+**Therefore the DPP, the plane programming and the framebuffer description are all innocent.** Every
+hypothesis in 027 was aimed at the wrong stage, which is exactly why none of them moved the needle,
+and why models fitted to five photographed colours kept dying on the sixth.
+
+**The corruption is downstream of the writeback tap: DECON → DSIM → panel.** The DQE is also ruled
+out properly now — the full debugfs tree (`dqe/*/dump`) reports **every block off**: gamma matrix,
+linear matrix, degamma, regamma, cgc, atc. That is why `force_disabled` changed nothing; it was
+already bypassed.
+
+**What remains, for next session:**
+- the DSI link configuration (pixel format / bit depth / DSC) between DECON and the panel;
+- the panel's own state. `panel-samsung-s6e3fc3_6a` exposes `gamma` (empty), `power_mode` (`0x1c`),
+  `panel_extinfo` (`8a80000c`), `serial_number`, but no colour-mode knob, and connector 190 has no
+  colour-management property either — only `hdr_formats`, `brightness_level`,
+  `brightness_capability`. So whatever selects the panel's colour behaviour is not a DRM property.
+- **The strongest lead: diff against Android.** Stock Android drives this same panel with the same
+  vendor modules and renders correctly, so the delta is whatever the composer HAL does to the panel
+  that we do not — most likely DCS commands at enable, or a DSI/DSC parameter. Capturing the DSI
+  configuration under Android and under Lumen and comparing is the obvious next measurement.
+
+**Method note worth keeping:** the writeback connector is invisible until the client sets
+`DRM_CLIENT_CAP_WRITEBACK_CONNECTORS` (which is why `modetest` never lists it), and it accepts only
+`RA24` and `NV12` here — committing an XR24 destination fails with a bare `EINVAL` and no kernel
+message.
