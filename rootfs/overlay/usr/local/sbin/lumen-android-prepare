@@ -40,6 +40,32 @@ else
     log "WARNING: /dev/mapper/vendor_a missing - did the initrd dmsetup super?"
 fi
 
+# --- 1b. keep Android init away from the Shannon modem -----------------------
+# With these services enabled the container starts normally and then the SoC
+# resets a few seconds later, while init brings up the modem: the captured
+# kernel log ends with init thrashing on radioExternal/oemservice lookups and
+# SIGKILLing its whole service set. Shadowing the rc files with an empty file
+# leaves /vendor read-only and the images untouched.
+#
+# This lives here, NOT in /var/lib/lxc/android/pre-start.d, because Droidian's
+# pre-start.sh only runs run-parts on that directory in its "Halium 7 or below"
+# branch (guarded by /android/system/boot/android-ramdisk.img). On Halium 16 we
+# take the else branch, so pre-start.d snippets never execute -- verified by
+# streaming kmsg during a start: 10k lines, not one marker from the hook.
+EMPTY=/var/lib/lxc/android/empty.rc
+: > "$EMPTY" 2>/dev/null || true
+for rc in cbd.rc rfsd.rc pktrouter.rc \
+          init.modem_logging_control.rc init.shared_modem_platform_l.rc; do
+    target=$ROOTFS/vendor/etc/init/$rc
+    [ -f "$target" ] || continue
+    [ -s "$target" ] || continue          # already shadowed
+    if mount --bind "$EMPTY" "$target"; then
+        log "shadowed $rc (modem disabled)"
+    else
+        log "WARNING: could not shadow $rc"
+    fi
+done
+
 # --- 2. the vendor_dlkm modules ----------------------------------------------
 [ -d "$VDLKM" ] || mkdir -p "$VDLKM"
 mountpoint -q "$VDLKM" || mount -o ro /dev/mapper/vendor_dlkm_a "$VDLKM" 2>/dev/null \

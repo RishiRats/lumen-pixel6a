@@ -25,13 +25,27 @@ set -u
 EMPTY=/var/lib/lxc/android/empty.rc
 : > "$EMPTY"
 
+# Leave evidence that this hook actually ran: lxc hook output goes to the LXC
+# log, not the journal, so without these a failed boot looks identical to the
+# hook never executing.
+note() {
+    echo "lumen-no-modem: $*"
+    echo "lumen-no-modem: $*" > /dev/kmsg 2>/dev/null || true
+    echo "$(date -Is 2>/dev/null) $*" >> /run/lumen-no-modem.log 2>/dev/null || true
+}
+: > /run/lumen-no-modem.log 2>/dev/null || true
+note "hook started, LXC_ROOTFS_PATH=$LXC_ROOTFS_PATH"
+
 for rc in cbd.rc rfsd.rc pktrouter.rc \
           init.modem_logging_control.rc init.shared_modem_platform_l.rc; do
     target="$LXC_ROOTFS_PATH/vendor/etc/init/$rc"
     [ -f "$target" ] || continue
     # already shadowed? (0 bytes means our empty file is on top)
     [ ! -s "$target" ] && continue
-    mount --bind "$EMPTY" "$target" \
-        && echo "lumen-no-modem: shadowed $rc" \
-        || echo "lumen-no-modem: WARNING could not shadow $rc"
+    if mount --bind "$EMPTY" "$target"; then
+        note "shadowed $rc"
+    else
+        note "WARNING could not shadow $rc"
+    fi
 done
+note "hook done; sizes: $(for f in cbd.rc rfsd.rc pktrouter.rc; do printf "%s=%s " "$f" "$(stat -c %s "$LXC_ROOTFS_PATH/vendor/etc/init/$f" 2>/dev/null)"; done)"
