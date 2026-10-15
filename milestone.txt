@@ -338,3 +338,58 @@ Context from the LuneOS bluejay README: "Bringing up libhybris on Tensor/Mali-G7
 unexplored territory - no Halium-family port exists on any big-Valhall GPU", and it
 expects the Mali patches Droidian/FuriLabs carry (libhybris PRs #543/#575, #594,
 #601). So treat this as research, not a bug hunt, and budget accordingly.
+
+
+--------------------------------------------------------------------------------
+RECOVERY: boot loop after the 2026-10-15 02:2x container attempts (fixed 05:16)
+--------------------------------------------------------------------------------
+Symptom: `fastboot boot boot-lumen-real.img` reported OKAY, the screen went blank,
+and the phone came back in Android recovery -- looking like a Droidian -> Android ->
+recovery loop. It is not a loop in our system: `fastboot boot` loads our image ONCE,
+so any reset mid-boot means the next boot comes from the `boot` partition (stock
+Android), which cannot mount our userdata and lands in recovery.
+
+The persistent journal (/var/log/journal survives, which is how this was diagnosed)
+shows what actually happened:
+    -5  01:40 -> 02:09   29 min   healthy
+    -4  02:13 -> 02:24   11 min   ended at a manual `systemctl start lxc@android`
+    -3  02:27 -> 02:27    6 s
+    -2  02:29 -> 02:29    6 s
+    -1  02:32 -> 02:32    5 s
+Every boot after the container reset died 5-6 s in, mid-initialisation (touch driver
+probing, aoc_snd_card_probe "wait for aoc output ctrl"), with no shutdown record --
+a hard reset, not a crash. systemd's watchdog is off (all RuntimeWatchdogSec
+commented), so that was not it. Root cause of the 5 s resets remains UNPROVEN.
+
+What fixed it, both from the rescue shell (telnet in the initrd, which needs no
+working rootfs):
+1. `e2fsck -fp /ud/rootfs.img` -- the image was dirty ("recovering journal") from the
+   resets, which alone can break a boot.
+2. Reverted /usr/sbin/mount-android.sh to its .bak-before-vendor-fix copy. A second
+   session had added a 5 s wait for /dev/mapper/dynpart-vendor_a plus `exit 1` if
+   /vendor/build.prop or the vendor fstab is missing. Their reasoning was sound --
+   Droidian's original silently continues with no vendor mounted:
+       mount-android: mounting android's vendor overlay
+       mount-android: ls: cannot access '/vendor/etc/fstab*': No such file or directory
+       mount-android: fstab not found
+       android-mount.service: Finished        <- exits 0 anyway
+   but a hard exit on that path can take the boot down. Their version is kept as
+   /usr/sbin/mount-android.sh.chatgpt-vendor-fix for reference; the better home for
+   that idea is our own lumen-android-prepare.service, which already mounts vendor
+   before the container and can fail loudly without being in Droidian's boot path.
+3. Clean unmount, BCB back to fastboot, boot: SSH up in 21 s.
+
+Useful detail from that session: android-mount.service mounts
+**/dev/mapper/dynpart-vendor_a** (the dynpart-* aliases exist alongside vendor_a),
+and with vendor mounted both host and container could see
+/vendor/etc/selinux/plat_sepolicy_vers.txt -- i.e. two independent sessions reached
+the same conclusion about what the container needs.
+
+RULES THIS CONFIRMS:
+* Do not start lxc@android until the graphics stack is understood. It has now reset
+  the phone three times across two sessions, and the recovery each time costs a
+  rescue boot. It ships disabled for this reason (DECISIONS 021).
+* /var/log/journal IS persistent in this rootfs -- read `journalctl -b -1` BEFORE any
+  other reboot. It is the only log that survived these resets (ramoops did not).
+* The rescue shell + lumen-telnet.py + BCB is the recovery path for a rootfs that
+  will not boot: fsck it, mount it, fix it, reboot, all without flashing anything.
