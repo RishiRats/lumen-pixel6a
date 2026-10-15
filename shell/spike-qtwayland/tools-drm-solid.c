@@ -41,6 +41,21 @@ struct drm_mode_set_plane {
 #define DRM_IOCTL_MODE_MAP_DUMB    _IOWR('d', 0xB3, struct drm_mode_map_dumb)
 #define DRM_IOCTL_MODE_SETPLANE    _IOWR('d', 0xB7, struct drm_mode_set_plane)
 #define DRM_IOCTL_MODE_ADDFB2      _IOWR('d', 0xB8, struct drm_mode_fb_cmd2)
+/* Android dataspace properties on the plane. Nothing in a bare KMS path sets
+ * these, so they sit at "Unspecified" and the DPU applies some default colour
+ * conversion; Android's composer HAL always sets BT709 / sRGB / Full. */
+struct drm_mode_obj_set_property { uint64_t value; uint32_t prop_id, obj_id, obj_type; };
+#define DRM_IOCTL_MODE_OBJ_SETPROPERTY _IOWR('d', 0xBA, struct drm_mode_obj_set_property)
+#define DRM_MODE_OBJECT_PLANE 0xeeeeeeee
+static void set_prop(int fd, uint32_t plane, uint32_t prop, uint64_t val, const char *name)
+{
+    struct drm_mode_obj_set_property sp = { .value = val, .prop_id = prop,
+                                            .obj_id = plane, .obj_type = DRM_MODE_OBJECT_PLANE };
+    if (ioctl(fd, DRM_IOCTL_MODE_OBJ_SETPROPERTY, &sp) < 0)
+        printf("  set %s=%llu failed: %s\n", name, (unsigned long long)val, strerror(errno));
+    else
+        printf("  set %s=%llu ok\n", name, (unsigned long long)val);
+}
 #define BUFW 1088
 #define W 1080
 #define H 2400
@@ -106,6 +121,11 @@ int main(int argc, char **argv)
     sc.set_connectors_ptr = (uint64_t)(uintptr_t)&conn; sc.count_connectors = 1;
     ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &sc);
 
+    if (getenv("LUMEN_SET_DATASPACE")) {
+        set_prop(fd, PLANE, 53, 1, "standard=BT709");
+        set_prop(fd, PLANE, 54, 2, "transfer=sRGB");
+        set_prop(fd, PLANE, 55, 1, "range=Full");
+    }
     struct { uint8_t r, g, b; const char *name; } col[] = {
         { 0, 0, 0, "BLACK" }, { 255, 0, 0, "RED" }, { 0, 255, 0, "GREEN" },
         { 0, 0, 255, "BLUE" }, { 255, 255, 255, "WHITE" },

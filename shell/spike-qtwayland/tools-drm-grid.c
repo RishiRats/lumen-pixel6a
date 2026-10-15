@@ -27,6 +27,18 @@ struct drm_mode_set_plane { uint32_t plane_id, crtc_id, fb_id, flags; int32_t cr
 #define DRM_IOCTL_MODE_MAP_DUMB    _IOWR('d', 0xB3, struct drm_mode_map_dumb)
 #define DRM_IOCTL_MODE_SETPLANE    _IOWR('d', 0xB7, struct drm_mode_set_plane)
 #define DRM_IOCTL_MODE_ADDFB2      _IOWR('d', 0xB8, struct drm_mode_fb_cmd2)
+/* Android dataspace properties: Unspecified by default in a bare KMS path,
+ * always set by Android's composer HAL (BT709 / sRGB / Full). */
+struct drm_mode_obj_set_property { uint64_t value; uint32_t prop_id, obj_id, obj_type; };
+#define DRM_IOCTL_MODE_OBJ_SETPROPERTY _IOWR('d', 0xBA, struct drm_mode_obj_set_property)
+#define DRM_MODE_OBJECT_PLANE 0xeeeeeeee
+static void set_prop(int fd, uint32_t plane, uint32_t prop, uint64_t val, const char *name)
+{
+    struct drm_mode_obj_set_property sp = { .value = val, .prop_id = prop,
+                                            .obj_id = plane, .obj_type = DRM_MODE_OBJECT_PLANE };
+    printf("  %s -> %s\n", name,
+           ioctl(fd, DRM_IOCTL_MODE_OBJ_SETPROPERTY, &sp) < 0 ? strerror(errno) : "ok");
+}
 #define BUFW 1088
 #define W 1080
 #define H 2400
@@ -88,6 +100,11 @@ int main(int argc, char **argv)
     sc.crtc_id = CRTC; sc.fb_id = fb.fb_id; sc.mode = mode; sc.mode_valid = 1;
     sc.set_connectors_ptr = (uint64_t)(uintptr_t)&conn; sc.count_connectors = 1;
     ioctl(fd, DRM_IOCTL_MODE_SETCRTC, &sc);
+    if (getenv("LUMEN_SET_DATASPACE")) {
+        set_prop(fd, PLANE, 53, 1, "standard=BT709");
+        set_prop(fd, PLANE, 54, 2, "transfer=sRGB");
+        set_prop(fd, PLANE, 55, 1, "range=Full");
+    }
     struct drm_mode_set_plane sp; memset(&sp, 0, sizeof sp);
     sp.plane_id = PLANE; sp.crtc_id = CRTC; sp.fb_id = fb.fb_id;
     sp.crtc_w = W; sp.crtc_h = H; sp.src_w = W << 16; sp.src_h = H << 16;

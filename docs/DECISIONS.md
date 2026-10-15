@@ -448,6 +448,41 @@ started.
 1, 2 and the FB rewrites are in `shell/spike-qtwayland/run-on-phone.sh` +
 `shell/spike-qtwayland/lumen-drm-shim.c` (an `LD_PRELOAD` on `drmModeAddFB2`, so no Qt rebuild).
 
+**UPDATE (same day): the colour defect is now sharply characterised, and five hypotheses are dead.**
+
+*What is correct:* pure primaries at every level tested (255, 128, 64), the secondaries
+(yellow/cyan/magenta), black, white and grey128 — i.e. the corners of the RGB cube and the neutral
+axis. *What is wrong:* every colour whose three channels all differ. Measured with a 24-patch grid
+(`tools-drm-grid.c`), declared BA24, ordinary XRGB pixels:
+
+    #0050ef -> green     #ef5000 -> green     #50ef00 -> red     #00ef50 -> blue
+    grey32  -> white     grey16  -> white     (but grey128 -> light grey, black -> black)
+
+*Eliminated, each tested on device:*
+1. **Channel order / byte order.** All eight 32bpp fourccs the plane advertises (XR24, AR24, XB24,
+   AB24, RA24, RX24, BA24, BX24) were swept in one run (`tools-drm-fmtsweep.c`). None renders the
+   four mixed colours correctly. A permutation also cannot be the answer in principle: a permutation
+   that maps the primaries to themselves is the identity, and the primaries *are* correct.
+2. **10-bit misinterpretation.** The "XR24 is read as A2B10G10R10" model fits all five solid colours
+   (black→blue, red→cyan, green→magenta, blue→blue, white→white) but is still wrong: feeding genuine
+   AB30-packed pixels with XR24 declared gives pure blue→cyan and pure red→purple. Note the earlier
+   test of this was invalid — phosh was holding DRM master at the time.
+3. **The DQE colour pipeline.** `/sys/kernel/debug/dri/0/crtc-0/dqe/force_disabled=Y`, applied
+   *before* the commit (applying it after changes nothing, since the frame is already composed),
+   makes no difference. Its `cgc`, `degamma`, `regamma`, `gamma_matrix` and `linear_matrix` all read
+   empty.
+4. **Android dataspace properties.** The plane exposes `standard`, `transfer` and `range`, all
+   sitting at **Unspecified** because nothing in a bare KMS path sets them. Setting
+   BT709 / sRGB / Full via `DRM_IOCTL_MODE_OBJ_SETPROPERTY` succeeds and changes nothing.
+5. **Stale state from Android's composer HAL.** Reproduced on a clean boot with the container never
+   started.
+
+*Next step, and the reason to stop guessing:* capture the composed output through the **Writeback
+connector** (`card0-Writeback-1`) that this driver exposes. That yields exact input→output pairs
+instead of judging colours in photographs, which is what every hypothesis above died of. With a few
+dozen measured pairs the transform can be solved directly — or compensated for with a LUT if it
+turns out not to be invertible in closed form.
+
 **OPEN — the accent renders green.** With the shim the shell has a true black background and white
 text, but the blue accent `#0050ef` comes out green. This is *not* bad pixel data: reading Qt's own
 scanout buffer back through a PRIME export (`tools-lumen-dump-shim.c`) the tile pixel is
