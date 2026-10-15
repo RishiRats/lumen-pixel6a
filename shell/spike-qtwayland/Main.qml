@@ -290,6 +290,14 @@ WaylandCompositor {
         // clients still render at native resolution.
         scaleFactor: outputScale
         sizeFollowsWindow: true
+        // Reserve the status bar properly: Qt answers a client's own
+        // set_maximized with availableGeometry / scaleFactor, so without this
+        // a client that asks to be maximized (Firefox does, at startup) is
+        // told it has the whole output and its bottom 28 dp fall off the
+        // screen. availableGeometry is in device pixels, hence outputScale.
+        availableGeometry: Qt.rect(0, comp.topInset * outputScale,
+                                   win.width * outputScale,
+                                   (win.height - comp.topInset) * outputScale)
         window: Window {
             id: win
             width: 432; height: 960     // ~Pixel 6a aspect (1080x2400 / 2.5)
