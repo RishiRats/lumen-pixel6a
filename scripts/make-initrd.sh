@@ -64,6 +64,13 @@ patch=$(cat <<EOF
 	else
 		tell_kmsg "lumen: userdata did not appear within ${WAIT_S}s"
 	fi
+	# Debug: 'lumen.shell' on the kernel cmdline stops here (drivers loaded,
+	# USB available) and opens the NCM rescue shell: telnet 192.168.2.15.
+	# Writing 'continue' to /init-ctl/stdin resumes the normal boot.
+	if grep -qw lumen.shell /proc/cmdline; then
+		tell_kmsg "lumen: lumen.shell requested, opening rescue shell"
+		panic "lumen.shell requested"
+	fi
 	# Lumen: mount the (unused, erased) metadata partition at /lumen-trace NOW
 	# so every later tell_kmsg marker lands on persistent storage. Deliberately
 	# NOT userdata: the initrd runs e2fsck/resize2fs on userdata, and holding it
@@ -75,13 +82,6 @@ patch=$(cat <<EOF
 		echo "=== lumen boot trace \$(cat /proc/uptime | cut -d. -f1)s ===" >> \$LUMEN_TRACE
 		sync
 		tell_kmsg "lumen: trace mounted at /lumen-trace"
-	fi
-	# Debug: 'lumen.shell' on the kernel cmdline stops here (drivers loaded,
-	# USB available) and opens the NCM rescue shell: telnet 192.168.2.15.
-	# Writing 'continue' to /init-ctl/stdin resumes the normal boot.
-	if grep -qw lumen.shell /proc/cmdline; then
-		tell_kmsg "lumen: lumen.shell requested, opening rescue shell"
-		panic "lumen.shell requested"
 	fi
 EOF
 )
@@ -143,7 +143,19 @@ import sys
 path = sys.argv[1]
 s = open(path).read()
 old = '    echo "$(ls /sys/class/udc | grep -v dummy | head -1)" > $GADGET_DIR/g1/UDC\n'
-new = old + """    B_SESS=/sys/devices/platform/11110000.usb/dwc3_exynos_otg_b_sess
+pre = '''    # Wait for the UFS/dwc3 UDC to finish probing. It is a vendor_boot module
+    # and probes asynchronously; if /sys/class/udc is still empty here the bind
+    # below writes an empty string, the gadget never binds, and USB silently
+    # never appears (the ~50% failures).
+    w=0
+    while [ $w -lt 30 ]; do
+        [ -n "$(ls /sys/class/udc 2>/dev/null | grep -v dummy)" ] && break
+        sleep 1
+        w=$((w + 1))
+    done
+    echo "lumen: udc after ${w}s: $(ls /sys/class/udc 2>/dev/null | tr '\\n' ' ')" > /dev/kmsg
+'''
+new = pre + old + """    B_SESS=/sys/devices/platform/11110000.usb/dwc3_exynos_otg_b_sess
     UDCDIR=$(ls -d /sys/class/udc/*/ 2>/dev/null | grep -v dummy | head -1)
     # Loop the device-session restart until the host enumerates us (state
     # 'configured'), up to ~40s. The USB-C role switch races the gadget bind;
@@ -169,6 +181,105 @@ if s.count(old) != 1:
     sys.exit("UDC bind line not found exactly once in panic/telnet")
 open(path, "w").write(s.replace(old, new))
 PY
+# Load the vendor_boot modules in PASSES, and pass module.param= options from
+# the cmdline to each insmod.
+#
+# Why (measured on device 2026-10-15, boot-probe12): modules.load is NOT
+# dependency-ordered, and `modprobe -a` over it leaves most modules unloaded on
+# our kernel -- single pass in list order gets 88 of 203 and NO UDC. Loading in
+# repeated passes until a pass makes no progress gets 203/203 and the UDC
+# (11110000.dwc3) appears. Without those modules there is no UFS, so userdata
+# never shows up and the initrd stalls silently, and no UDC, so the rescue
+# gadget can never bind -- which is the whole Stage 1 blocker.
+# The kernel only applies module.param= to built-ins, so we must hand the
+# matching cmdline options to each insmod ourselves (treating - and _ in module
+# names as equivalent, as modprobe does), or e.g. fips140 panics in its self
+# test. Both lessons match the LuneOS bluejay port's init-gki-modules patch.
+python3 - "$work/ovl/scripts/halium" <<'PY2'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+old = """	cat modules.load | while read line; do
+		set -- $line
+		# Skip commented entries
+		[ "$1" = "#" ] && continue
+		modprobe -a "$1"
+	done
+"""
+new = """	LUMEN_CMDLINE=$(cat /proc/cmdline)
+	lumen_mod_params() {
+		_b=$1
+		_a=$(echo "$_b" | tr '_' '-')
+		_u=$(echo "$_b" | tr '-' '_')
+		_o=""
+		for _t in $LUMEN_CMDLINE; do
+			case "$_t" in
+				"$_b".*=*|"$_a".*=*|"$_u".*=*) _o="$_o ${_t#*.}";;
+			esac
+		done
+		echo "$_o"
+	}
+	_pass=0
+	while [ "$_pass" -lt 12 ]; do
+		_pass=$((_pass + 1))
+		_got=0
+		for _mod in $(cat modules.load 2>/dev/null); do
+			case "$_mod" in \#*) continue;; esac
+			_base=${_mod%.ko}
+			_name=$(echo "$_base" | tr '-' '_')
+			grep -q "^$_name " /proc/modules 2>/dev/null && continue
+			if insmod "/lib/modules/$_mod" $(lumen_mod_params "$_base") 2>/dev/null; then
+				_got=$((_got + 1))
+			fi
+		done
+		tell_kmsg "lumen: module pass $_pass loaded $_got (total $(wc -l < /proc/modules))"
+		[ "$_got" -eq 0 ] && break
+	done
+	tell_kmsg "lumen: modules done, udc=[$(ls /sys/class/udc 2>/dev/null | tr '\n' ' ')]"
+"""
+if s.count(old) != 1:
+    sys.exit("load_kernel_modules loop not found exactly once in scripts/halium")
+open(path, "w").write(s.replace(old, new))
+PY2
+
+# Start telnetd BEFORE udhcpd. Upstream starts udhcpd first; if it blocks or
+# bails, telnetd never runs and the only symptom is a refused port 23 while the
+# link itself pings fine (observed 2026-10-14: gadget bound, host got a DHCP
+# lease, port 23 refused, serial string never advanced). This initramfs also has
+# no /var, which is where udhcpd.conf points its lease file. The shell is our
+# instrument, so it must come up first and unconditionally.
+python3 - "$work/ovl/scripts/panic/telnet" <<'PY2'
+import sys
+path = sys.argv[1]
+s = open(path).read()
+old = """# Be explicit about busybox so this works in a rootfs too
+echo "########################## starting dhcpd"
+$EXPLICIT_BUSYBOX udhcpd
+
+# Non-blocking telnetd
+echo "########################## starting telnetd"
+# We run telnetd on different ports pre/post-switch_root This
+# avoids problems with an unterminated pre-switch_root telnetd
+# hogging the port
+$EXPLICIT_BUSYBOX telnetd -b ${LOCAL_IP}:${TELNET_DEBUG_PORT} -l /bin/sh
+"""
+new = """# Lumen: telnetd first, and nothing may block ahead of it.
+echo "########################## starting telnetd"
+$EXPLICIT_BUSYBOX telnetd -b ${LOCAL_IP}:${TELNET_DEBUG_PORT} -l /bin/sh
+# Report straight away, so the USB serial string says the shell is open even if
+# anything below wedges (scripts/rescue-watch.sh reads this).
+usb_info "Halium initrd Debug telnet on port $TELNET_DEBUG_PORT on $USB_IFACE $LOCAL_IP"
+# udhcpd is only a convenience (the host picks up 192.168.2.x by DHCP).
+# It needs /var for its lease file, and it must never block the script.
+mkdir -p /var
+echo "########################## starting dhcpd"
+$EXPLICIT_BUSYBOX udhcpd -f &
+"""
+if s.count(old) != 1:
+    sys.exit("udhcpd/telnetd block not found exactly once in panic/telnet")
+open(path, "w").write(s.replace(old, new))
+PY2
+
 sh -n "$work/ovl/scripts/panic/telnet" || die "patched panic/telnet has a syntax error"
 
 # Debug init wrapper: with 'lumen.debuginit' on the cmdline, an init-bottom hook
@@ -179,6 +290,8 @@ sh -n "$work/ovl/scripts/panic/telnet" || die "patched panic/telnet has a syntax
 mkdir -p "$work/ovl/bin" "$work/ovl/scripts/init-bottom"
 cp "$work/src/bin/busybox" "$work/ovl/bin/busybox"
 cp "$DEBUG_INIT" "$work/ovl/lumen-debug-init"
+cp "$(dirname "$0")/lumen-diag" "$work/ovl/lumen-diag"
+chmod 755 "$work/ovl/lumen-diag"
 chmod 755 "$work/ovl/lumen-debug-init"
 cat > "$work/ovl/scripts/init-bottom/lumen-debug" <<'DBG'
 #!/bin/sh
