@@ -542,3 +542,40 @@ device's display path works through their stack (and if it does, read how). The
 alternative is a Qt QPA plugin that talks to the HIDL composer -- Sailfish and
 AsteroidOS do this on Qt 5 (qt5-qpa-hwcomposer-plugin); there is no upstream Qt 6
 equivalent, which DECISIONS 008 already flagged as Stage 5a's main risk.
+
+
+--------------------------------------------------------------------------------
+THE REAL REASON THE PHONE KEPT RESETTING (2026-10-15 06:05)
+--------------------------------------------------------------------------------
+`systemctl disable lxc@android` is NOT enough. Droidian's HAL-client units all
+Want it, so systemd pulls it in on every single boot:
+    android-mount.service, sensorfwd.service, nfcd.service, droidian-fpd.service,
+    droidian-wcnss-enable.service, android-service@.service
+The journal shows "Starting lxc@android.service" at 04:56:03 and again at
+05:00:10 -- boots where nobody asked for it. So every Lumen boot was quietly
+fighting a crashing Android container, which is why the phone kept ending up in
+recovery even when I believed the container was off, and very probably what the
+maintainer saw as a "boot loop".
+
+FIX (applied on device, and it survives reboots):
+    mv /etc/systemd/system/lxc@android.service \
+       /etc/systemd/system/lxc@android.service.lumen-real
+    ln -sf /dev/null /etc/systemd/system/lxc@android.service
+    systemctl daemon-reload
+`systemctl mask` refuses because the unit is a real file, not a symlink -- that
+is why the earlier mask attempt failed with "File ... already exists".
+After this: container STOPPED, zero start attempts per boot, Lumen stays up.
+`lxc-start -n android` still works for deliberate experiments.
+
+HONEST STATE OF THE CONTAINER
+* Shadowing the five modem rc files BY HAND before lxc-start gave a stable
+  container: 80 processes, minutes of uptime, and the graphics allocator and
+  composer@2.4 services up and idle instead of crash-looping.
+* A later start with the same shadowing installed as a pre-start.d hook still
+  reset the phone, and the journal showed init parsing cbd.rc/pktrouter.rc, so
+  the hook may never have run (LXC hook output does not reach the journal).
+* Five resets were spent on this; stopping here rather than burning more. The
+  next person should FIRST verify the hook executes:
+      lxc-start -n android -l DEBUG -o /tmp/lxc.log; grep lumen-no-modem /tmp/lxc.log
+  and only then judge whether the modem is the whole story. It is not proven
+  that it is -- the hand-shadowed run also reset eventually, after ~3.5 minutes.

@@ -10,7 +10,15 @@
 # resets across two debugging sessions before the persistent journal pinned it.
 #
 # Shadowing the rc files with an empty file keeps /vendor read-only and leaves
-# the images untouched. The modem is not needed for the graphics bring-up that
+# the images untouched.
+#
+# STATUS 2026-10-15: shadowing them BY HAND before lxc-start did give a stable
+# container (80 processes, minutes of uptime, graphics HALs up) where it
+# previously reset within ~20 s -- but a later start WITH this hook installed
+# still reset the phone, and the journal showed init parsing cbd.rc etc., so it
+# is unproven that run-parts actually executes this hook (lxc hook output goes
+# to the LXC log, not the journal). VERIFY the hook runs before trusting it:
+#     lxc-start -n android -l DEBUG -o /tmp/lxc.log  &&  grep lumen-no-modem /tmp/lxc.log The modem is not needed for the graphics bring-up that
 # comes next; undo this when telephony is on the agenda (Stage 2 radio).
 set -u
 : "${LXC_ROOTFS_PATH:=/var/lib/lxc/android/rootfs}"
