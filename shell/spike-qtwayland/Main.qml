@@ -665,6 +665,9 @@ WaylandCompositor {
                 accent: comp.accent
                 battery: sysStatus.battery
                 charging: sysStatus.charging
+                wifi: sysStatus.wifi
+                wifiSignal: sysStatus.wifiSignal
+                bluetooth: sysStatus.bluetooth
                 showHint: topEdge.pressed
                 visible: notifPanel.y + notifPanel.height < 2
             }

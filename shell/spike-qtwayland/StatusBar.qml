@@ -10,6 +10,9 @@ Item {
     property int punchWidth: 64
     property int battery: -1
     property bool charging: false
+    property bool wifi: false
+    property int wifiSignal: 0      // 0..100
+    property bool bluetooth: false
     property color accent: "#0050ef"
     property bool showHint: false      // the "swipe down" affordance
 
@@ -29,9 +32,50 @@ Item {
         onTriggered: bar.now = new Date()
     }
 
-    Row {   // right of the punch hole: power
+    Row {   // right of the punch hole: radios, then power
         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
-        spacing: 5
+        spacing: 7
+
+        // Bluetooth: the rune, drawn rather than fetched, so it needs no icon
+        // theme and stays crisp at any scale.
+        Canvas {
+            anchors.verticalCenter: parent.verticalCenter
+            width: 9; height: 14
+            visible: bar.bluetooth
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                ctx.strokeStyle = "white"
+                ctx.lineWidth = 1.4
+                ctx.beginPath()
+                ctx.moveTo(1, height * 0.3)
+                ctx.lineTo(width - 1, height * 0.7)
+                ctx.lineTo(width / 2, height - 1)
+                ctx.lineTo(width / 2, 1)
+                ctx.lineTo(width - 1, height * 0.3)
+                ctx.lineTo(1, height * 0.7)
+                ctx.stroke()
+            }
+        }
+
+        // Wi-Fi: four bars, filled to the link quality. Dimmed bars show the
+        // radio is associated but weak, nothing at all means not connected.
+        Row {
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 1.5
+            visible: bar.wifi
+            Repeater {
+                model: 4
+                Rectangle {
+                    width: 2.5
+                    height: 4 + index * 2.5
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.verticalCenterOffset: (10 - height) / 2
+                    color: "white"
+                    opacity: bar.wifiSignal >= (index + 1) * 20 ? 1 : 0.28
+                }
+            }
+        }
 
         Text {
             anchors.verticalCenter: parent.verticalCenter

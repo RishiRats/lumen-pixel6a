@@ -8,7 +8,11 @@
 
 #include <QDBusAbstractAdaptor>
 #include <QDBusConnection>
+#include <QDBusInterface>
+#include <QDBusObjectPath>
+#include <QDBusReply>
 #include <QDBusContext>
+#include <QDir>
 #include <QFile>
 #include <QObject>
 #include <QStringList>
@@ -138,11 +142,14 @@ class SysStatus : public QObject
     Q_OBJECT
     Q_PROPERTY(int battery MEMBER m_battery NOTIFY changed)
     Q_PROPERTY(bool charging MEMBER m_charging NOTIFY changed)
+    Q_PROPERTY(bool wifi MEMBER m_wifi NOTIFY changed)          // associated
+    Q_PROPERTY(int wifiSignal MEMBER m_wifiSignal NOTIFY changed) // 0..100
+    Q_PROPERTY(bool bluetooth MEMBER m_bluetooth NOTIFY changed)  // adapter on
 public:
     explicit SysStatus(QObject *parent = nullptr) : QObject(parent)
     {
         connect(&m_poll, &QTimer::timeout, this, &SysStatus::refresh);
-        m_poll.start(20000);
+        m_poll.start(8000);
         refresh();
     }
 
@@ -153,11 +160,65 @@ private slots:
         const QString status = read(QStringLiteral("/sys/class/power_supply/battery/status"));
         const bool charging = status.startsWith(QStringLiteral("Charging"))
                 || status.startsWith(QStringLiteral("Full"));
-        if (battery == m_battery && charging == m_charging)
+
+        // Straight from sysfs again: NetworkManager and BlueZ are on D-Bus, but
+        // the shell only needs "is it up and how strong", and polling two files
+        // costs nothing next to a D-Bus round trip every few seconds.
+        const bool wifi = read(QStringLiteral("/sys/class/net/wlan0/carrier")) == QLatin1String("1");
+        const int signal = wifi ? wifiStrength() : 0;
+        const bool bluetooth = bluetoothEnabled();
+
+        if (battery == m_battery && charging == m_charging && wifi == m_wifi
+            && signal == m_wifiSignal && bluetooth == m_bluetooth)
             return;
         m_battery = battery;
         m_charging = charging;
+        m_wifi = wifi;
+        m_wifiSignal = signal;
+        m_bluetooth = bluetooth;
         emit changed();
+    }
+
+    // Signal strength comes from NetworkManager, not sysfs: this device's
+    // Wi-Fi driver publishes nothing in /proc/net/wireless (the file has only
+    // its headers), because the radio is driven through the Android HAL.
+    static int wifiStrength()
+    {
+        QDBusInterface manager(QStringLiteral("org.freedesktop.NetworkManager"),
+                               QStringLiteral("/org/freedesktop/NetworkManager"),
+                               QStringLiteral("org.freedesktop.NetworkManager"),
+                               QDBusConnection::systemBus());
+        if (!manager.isValid())
+            return 0;
+        const QDBusReply<QDBusObjectPath> device =
+                manager.call(QStringLiteral("GetDeviceByIpIface"), QStringLiteral("wlan0"));
+        if (!device.isValid())
+            return 0;
+        QDBusInterface wireless(QStringLiteral("org.freedesktop.NetworkManager"),
+                                device.value().path(),
+                                QStringLiteral("org.freedesktop.NetworkManager.Device.Wireless"),
+                                QDBusConnection::systemBus());
+        const QString accessPoint =
+                wireless.property("ActiveAccessPoint").value<QDBusObjectPath>().path();
+        if (accessPoint.isEmpty() || accessPoint == QLatin1String("/"))
+            return 0;
+        QDBusInterface ap(QStringLiteral("org.freedesktop.NetworkManager"), accessPoint,
+                          QStringLiteral("org.freedesktop.NetworkManager.AccessPoint"),
+                          QDBusConnection::systemBus());
+        return qBound(0, ap.property("Strength").toInt(), 100);
+    }
+
+    // There is no Bluetooth adapter on this image yet: /sys/class/bluetooth is
+    // empty, because the radio needs the Android HAL bridged to BlueZ
+    // (bluebinder). Ask BlueZ, so the indicator appears by itself once that
+    // works instead of showing an icon for a radio that is not there.
+    static bool bluetoothEnabled()
+    {
+        QDBusInterface adapter(QStringLiteral("org.bluez"), QStringLiteral("/org/bluez/hci0"),
+                               QStringLiteral("org.bluez.Adapter1"), QDBusConnection::systemBus());
+        if (!adapter.isValid())
+            return false;
+        return adapter.property("Powered").toBool();
     }
 
 signals:
@@ -175,6 +236,9 @@ private:
     QTimer m_poll;
     int m_battery = -1;
     bool m_charging = false;
+    bool m_wifi = false;
+    int m_wifiSignal = 0;
+    bool m_bluetooth = false;
 };
 
 // Tells the shell when a client wants a keyboard.
