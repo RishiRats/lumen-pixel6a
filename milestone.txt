@@ -445,3 +445,53 @@ Next, in order: (1) make the Android container start without resetting the phone
 (2) hwcomposer HAL up, (3) point Qt at it (Sailfish/AsteroidOS do this with a
 hwcomposer QPA plugin; Qt 6 has no upstream one, so expect work here), and keep
 run-on-phone.sh as the no-container fallback for UI iteration.
+
+
+--------------------------------------------------------------------------------
+CONTAINER RESET: located (2026-10-15 05:45) — it dies at MODEM bring-up
+--------------------------------------------------------------------------------
+Reproduced deliberately with everything prepared (vendor_a mounted, 203 -> 312
+modules, /dev/mali0 present, lxc@android disabled at boot so recovery is clean).
+The phone reset again -- but this time the persistent journal survived, and
+`journalctl -b -1` shows how far the container got before the SoC went down:
+
+    init: started 'servicemanager', 'hwservicemanager', 'vold', 'apexd' ... (99 procs)
+    init: starting service 'modem_logging_start' / 'modem_logging_stop'
+    init: starting service 'modem_logging_configure_shannon_dm'
+    init: starting service 'modem_logging_configure_shannon_app'
+    init: starting service 'modem_logging_update_header'
+    init: starting service 'modem_logging_enabled_change'
+    init: starting service 'insmod_sh'          <- Android loading modules itself
+    init: starting service 'block_queue_depth'
+    init: Sending SIGKILL to service 'vendor.sscoredump'
+    init: starting service 'pktrouter' ... 'RFS-daemon'    <- modem data path + RFS
+    kernel: [cfg80211][wlan] wl_cfg80211_netdev_notifier_call: wdev null
+    kernel: capability: warning: `hostapd' uses 32-bit capabilities
+    systemd-coredump: Process 29122 (android.hardwar) terminated abnormally
+    <log ends - SoC reset>
+
+So the container is NOT failing early any more: init, servicemanager,
+hwservicemanager, vold and apexd all come up, and it dies bringing up the
+**Shannon modem** (pktrouter, RFS-daemon, modem_logging_*) and Wi-Fi. On Tensor a
+modem/subsystem fault escalates to a full SoC reset, which matches: no kernel
+panic, no ramoops (/sys/fs/pstore empty afterwards), and nothing in the log after.
+
+Note `insmod_sh` -- Android's init loads vendor modules itself, on top of the 312
+we already loaded. Double-loading is a candidate too and is cheap to test.
+
+NEXT EXPERIMENT (do this first next session)
+Stop the modem/Wi-Fi services from starting and see whether the container
+survives. Droidian already rewrites the container's init.rc from
+/var/lib/lxc/android/pre-start.sh and runs snippets from
+/var/lib/lxc/android/pre-start.d/, so add a snippet that sed-deletes the
+modem services (pktrouter, RFS-daemon, modem_logging_*, insmod_sh) before start.
+If it survives, bring them back one at a time. Those HALs are not needed for
+graphics, which is what we actually want next.
+
+DIAGNOSTIC RULES LEARNED HERE
+* /var/lib/lxc/android/config edits and anything inside rootfs.img PERSIST, so a
+  prepared experiment survives the reset.
+* After a reset the phone lands in Android recovery. Read `adb shell getprop
+  ro.boot.bootreason` THERE, before any `adb reboot bootloader` -- rebooting
+  overwrites it (done wrong twice now).
+* ramoops has never survived one of these resets; the journal always has.
