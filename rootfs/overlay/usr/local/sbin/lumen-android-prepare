@@ -91,6 +91,18 @@ elif [ -s "$STUB" ]; then
     log "libselinux_stubs.so already has content, leaving it alone"
 fi
 
+# /android and /var/lib/lxc/android/rootfs are two separate mounts of the SAME
+# filesystem (both report dev:inode 1800:2), so mounts made under one do NOT
+# propagate to the other. Host-side libhybris resolves /vendor -> /android/vendor,
+# which therefore still showed the bare, empty directory: hw_get_module() could
+# not find /vendor/lib64/hw/hwcomposer.gs101.so and test_hwcomposer aborted in
+# create_hwcomposer_window(). Bind the real vendor where the host looks too.
+if [ -d /android/vendor ] && [ ! -e /android/vendor/lib64/hw ]; then
+    mount --bind "$ROOTFS/vendor" /android/vendor \
+        && log "bound the real vendor at /android/vendor (host hybris view)" \
+        || log "WARNING: could not bind /android/vendor"
+fi
+
 # --- 1b. keep Android init away from the Shannon modem -----------------------
 # With these services enabled the container starts normally and then the SoC
 # resets a few seconds later, while init brings up the modem: the captured
@@ -165,6 +177,13 @@ done
 # found" (that is what kills test_hwcomposer and anything EGL). The apex is just
 # a zip holding an ext4 image, so extract it once and loop-mount it, then point
 # hybris at it with HYBRIS_LD_LIBRARY_PATH.
+#
+# ORDER MATTERS: /vendor/lib64 must come BEFORE /android/system/lib64. The
+# device's vendor libs are newer than the GSI's system copies -- only
+# /vendor/lib64/libc++.so exports std::__1::__hash_memory, so with system first
+# libexynosdisplay.so fails with
+#   cannot locate symbol "_ZNSt3__113__hash_memoryEPKvm"
+# Android 15+ dropped VNDK, so vendor libs expect their own copies anyway.
 APEX=/android/system/apex/com.android.runtime.apex
 PAYLOAD=/var/lumen/runtime-payload.img
 APEXDIR=/var/lumen/apex-runtime
@@ -186,7 +205,7 @@ PYX
         mkdir -p /etc/environment.d
         cat > /etc/environment.d/90-lumen-hybris.conf <<ENVEOF
 # written by lumen-android-prepare: where libhybris finds Android's bionic
-HYBRIS_LD_LIBRARY_PATH=$APEXDIR/lib64/bionic:/android/system/lib64:/vendor/lib64:/odm/lib64:/android/system/lib64/vndk-sp
+HYBRIS_LD_LIBRARY_PATH=$APEXDIR/lib64/bionic:/vendor/lib64:/odm/lib64:/android/system/lib64:/android/system/lib64/vndk-sp
 ENVEOF
         log "bionic at $APEXDIR/lib64/bionic (HYBRIS_LD_LIBRARY_PATH written)"
     else

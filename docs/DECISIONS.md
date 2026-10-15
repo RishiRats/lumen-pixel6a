@@ -245,3 +245,36 @@ over the container's `/vendor`; `lumen-android-prepare` then mounted the real `v
 **Lesson:** before shadowing a Droidian mount, check what Droidian put there. `milestone.txt` already
 noted this overlay "drops libselinux_stubs.so — fine for bring-up, revisit for HALs"; that deferral
 cost a session of chasing the HALs.
+
+### 024 — Host-side libhybris needs the real vendor and vendor-first library order (2026-10-15)
+With the HALs up (023), the first hybris client test still failed. Two separate causes, both fixed in
+`lumen-android-prepare`, plus one open problem.
+
+1. **`/android` and `/var/lib/lxc/android/rootfs` are two separate mounts of the same filesystem**
+   (both `stat` as dev:inode `1800:2`), so mounts made under one do not propagate to the other.
+   Everything prepare mounts lands under `$ROOTFS/vendor` (dev `41:2`), while host-side libhybris
+   resolves `/vendor` → `/android/vendor` and saw the bare directory (`1800:1630`). So
+   `hw_get_module()` could not find `/vendor/lib64/hw/hwcomposer.gs101.so` and `test_hwcomposer`
+   aborted in `create_hwcomposer_window()` on `assert(err == 0)`.
+   **Fix:** also bind `$ROOTFS/vendor` at `/android/vendor`.
+
+2. **Vendor libraries must precede the GSI's system libraries** in `HYBRIS_LD_LIBRARY_PATH`. The
+   device's vendor libs are newer than the API-36 GSI's system copies: only `/vendor/lib64/libc++.so`
+   exports `std::__1::__hash_memory`, so with system first `libexynosdisplay.so` failed with
+   `cannot locate symbol "_ZNSt3__113__hash_memoryEPKvm"`. Android 15+ dropped VNDK, so vendor libs
+   expect their own copies. Order is now
+   `apex bionic : /vendor/lib64 : /odm/lib64 : /android/system/lib64 : vndk-sp`.
+
+**Still open — hwcomposer via libhybris does not work on bluejay.** With both fixed, `test_hwcomposer`
+loads the HAL and then dies with **SIGBUS** inside it. `hwcomposer.gs101.so` is an **HWC2** module
+(`exynos_createLayer(hwc2_device*, ...)`, `exynos_acceptDisplayChanges(hwc2_device*, ...)`), and
+Droidian's adaptation here is `adaptation-hybris-api33` against an API-36 vendor whose composer is an
+AIDL/HIDL service. Freeing the DPU first (`ctl.stop vendor.hwcomposer-2-4`) does not change it, so it
+is not a contention problem.
+
+**Consequence for the shell (relevant to DECISIONS 008):** do not count on a hybris hwcomposer path.
+Milestone 9 already rendered the shell through `eglfs_kms` on `exynos-drm` directly, which is also
+what Droidian's own phoc does on DRM-capable ports; the open defect there is the skew and the
+`exynos_crtc_atomic_check: plane-less update is detected` blanking, which `modetest` reproduces. Fix
+the DRM/KMS path rather than the hybris composer path, and keep the Android container for the
+non-graphics HALs.
