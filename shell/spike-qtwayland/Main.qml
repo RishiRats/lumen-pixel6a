@@ -42,9 +42,28 @@ WaylandCompositor {
     // ---- lock screen / power key ------------------------------------------
     property bool locked: false
 
+    property bool powerMenuOpen: false
+
+    function powerAction(action) {
+        powerMenuOpen = false
+        if (action === "lock") {
+            comp.locked = authenticator.available
+            powerManager.setScreenOn(false)
+        } else if (action === "reboot") {
+            launcher.launch(["systemctl", "reboot"])
+        } else if (action === "poweroff") {
+            launcher.launch(["systemctl", "poweroff"])
+        }
+    }
+
     Connections {
         target: powerManager
+        function onPowerKeyHeld() {
+            if (powerManager.screenOn && !comp.locked)
+                comp.powerMenuOpen = true
+        }
         function onPowerKeyPressed() {
+            if (comp.powerMenuOpen) { comp.powerMenuOpen = false; return }
             if (powerManager.screenOn) {
                 // Lock only if we can actually check a password; see
                 // Authenticator in shellservices.h.
@@ -687,6 +706,48 @@ WaylandCompositor {
                                       && comp.view === "app" && apps.count > 0
                 Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
                 onActiveChanged: console.warn("lumen: keyboard " + (active ? "up" : "down"))
+                onDismissRequested: imBridge.dismiss()
+            }
+
+            Item {   // power menu, on a long press of the power key
+                id: powerMenu
+                anchors.fill: parent
+                z: 85
+                visible: opacity > 0
+                opacity: comp.powerMenuOpen ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: 150 } }
+
+                Rectangle { anchors.fill: parent; color: "#000000"; opacity: 0.85 }
+                MouseArea { anchors.fill: parent; onClicked: comp.powerMenuOpen = false }
+
+                Column {
+                    anchors.centerIn: parent
+                    spacing: 10
+                    Repeater {
+                        model: [
+                            { label: "Lock",      action: "lock" },
+                            { label: "Restart",   action: "reboot" },
+                            { label: "Power off", action: "poweroff" },
+                            { label: "Cancel",    action: "cancel" }
+                        ]
+                        Rectangle {
+                            width: 200; height: 54
+                            color: tap.pressed ? comp.accent : "#161616"
+                            border { color: "#2a2a2a"; width: 1 }
+                            Text {
+                                anchors.centerIn: parent
+                                color: "white"
+                                font { pixelSize: 17; weight: Font.Light }
+                                text: modelData.label
+                            }
+                            MouseArea {
+                                id: tap
+                                anchors.fill: parent
+                                onClicked: comp.powerAction(modelData.action)
+                            }
+                        }
+                    }
+                }
             }
 
             LockScreen {
@@ -784,12 +845,13 @@ WaylandCompositor {
         // what happened on every tap in a text field, because GTK's touch text
         // handle (the blue droplet) is a popup. Menus died the same way.
         onPopupCreated: (popup, xdgSurface) => {
-            console.warn("lumen: popup at " + popup.unconstrainedPosition.x + ","
-                         + popup.unconstrainedPosition.y)
+            // Qt never clears the wl_surface's role, so GTK's next popover on
+            // the same surface would be refused and the client killed.
+            roleFix.watch(xdgSurface)
         }
 
         onToplevelCreated: (toplevel, xdgSurface) => {
-            console.warn("lumen: toplevel created appId=" + toplevel.appId)
+            roleFix.watch(xdgSurface)
             toplevel.sendMaximized(Qt.size(win.width, win.height - comp.topInset))
             apps.append({ surf: xdgSurface })   // shown once its delegate says it's ready
             if (shotPath) shotTimer.restart()

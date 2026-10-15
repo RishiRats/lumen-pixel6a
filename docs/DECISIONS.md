@@ -686,3 +686,53 @@ takes it with an application-wide event filter: press blanks the panel via `bl_p
 alone leaves the panel lit) and locks, press again wakes to the lock screen. Unlocking authenticates
 the **account password** through PAM, so the shell stores no secret of its own; built without PAM it
 refuses to lock rather than pretend to. See `docs/SECURITY.md`.
+
+### 034 — Qt never clears a wl_surface's role, which killed every GTK app that opened a popup (2026-10-15)
+
+**Symptom.** Apps died constantly: menus, dropdowns, the Wi-Fi list in Settings, and every tap in a
+text field (GTK's touch text handle is a popup). The shell survived but the app was gone, and twice
+it took the compositor with it.
+
+**Measurement.** Reproduced deterministically with a 20-line GTK4 client that pops a popover up and
+down on a timer (`shell/spike-qtwayland/tools-popup-cycle.py`). It dies on the second popup, and
+`WAYLAND_DEBUG=1` gives the exact cause:
+
+    wl_display#1.error(xdg_wm_base#16, 0, "wl_surface@28, already has role xdg_popup")
+    Gdk-Message: Error 71 (Protocol error) dispatching to Wayland display.
+
+GTK reuses one `wl_surface` for successive popovers: it destroys the `xdg_popup` and the
+`xdg_surface`, then calls `get_xdg_surface` on the same `wl_surface` again. Qt refuses that, because
+`QWaylandXdgShellPrivate::xdg_wm_base_get_xdg_surface` rejects any surface whose role is set — and Qt
+never clears the role:
+
+    void QWaylandXdgPopupPrivate::xdg_popup_destroy(Resource *resource)
+    {
+        qWarning() << Q_FUNC_INFO << "Not implemented"; //TODO
+    }
+
+`QWaylandSurface::setRole()` only ever assigns; nothing resets `QWaylandSurfacePrivate::role`.
+wlroots and mutter both tie the role to the role object's lifetime, so GTK works everywhere else.
+
+Two related Qt limitations came out of the same reading: the shell global is created as
+`d->init(compositor->display(), 1)` — **xdg-shell version 1** — so GTK cannot use
+`xdg_popup.reposition` (version 3) and reports *"Compositor doesn't support moving popups, relying on
+remapping"*, which is what makes it destroy and recreate popups so often in the first place; and
+`xdg_popup_grab` is also an unimplemented stub, so popups have no grab.
+
+**Decision.** The shell clears the role itself when an xdg_surface is destroyed (`SurfaceRoleFix` in
+`shellservices.h`, hooked from `XdgShell.onToplevelCreated`/`onPopupCreated`). That needs one private
+member, `QWaylandSurfacePrivate::role`, so:
+
+- `qt6-wayland-private-dev` and `qt6-base-private-dev` must be installed at **exactly** the versions
+  of `libqt6waylandcompositor6` (6.8.2-4) and `libqt6core6t64` (6.8.2+dfsg-9). Debian ships those
+  headers without a CMake package, so `CMakeLists.txt` derives the private include directories from
+  the public ones and fails the build with a clear message if they are missing.
+- Private API is version-locked by nature: a Qt upgrade must be treated as a port, and this is the
+  first thing to re-test.
+
+**Alternative considered:** patching qtwayland (implement `xdg_popup_destroy`, raise the global to
+version 3, implement `reposition`) and shipping it in `/opt`. That is the better long-term answer and
+the right thing to send upstream, but it means carrying a Qt fork for a four-line behaviour fix; the
+private-member route needs no rebuild. Revisit if we end up needing `reposition` or popup grabs.
+
+**Verified:** 10 popover cycles, 0 protocol errors (it died on cycle 3 before), compositor alive.

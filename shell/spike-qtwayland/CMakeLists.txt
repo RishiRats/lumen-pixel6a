@@ -10,6 +10,25 @@ qt_add_qml_module(lumen-shell-spike
     VERSION 1.0
     QML_FILES Main.qml Tile.qml AppList.qml StatusBar.qml NotificationPanel.qml LockScreen.qml Keyboard.qml
 )
+# Clearing a wl_surface's role needs one private Qt member (SurfaceRoleFix in
+# shellservices.h). Debian ships the private headers (qt6-wayland-private-dev,
+# qt6-base-private-dev) without a CMake package for them, so the private
+# include directories are derived from the public ones -- they are the same
+# path plus the Qt version. Private API is version-locked: those packages must
+# match libqt6waylandcompositor6 and libqt6core6t64 exactly.
+foreach(mod WaylandCompositor Core Gui)
+    get_target_property(_inc Qt6::${mod} INTERFACE_INCLUDE_DIRECTORIES)
+    list(GET _inc 0 _dir)
+    if(EXISTS "${_dir}/${Qt6_VERSION}/Qt${mod}/private")
+        target_include_directories(lumen-shell-spike PRIVATE
+            "${_dir}/${Qt6_VERSION}" "${_dir}/${Qt6_VERSION}/Qt${mod}")
+    else()
+        message(FATAL_ERROR
+            "Qt private headers for ${mod} are missing (${_dir}/${Qt6_VERSION}). "
+            "Install qt6-wayland-private-dev and qt6-base-private-dev at exactly ${Qt6_VERSION}.")
+    endif()
+endforeach()
+
 # The lock screen authenticates through PAM. Where PAM is missing (a bare dev
 # container) the shell builds without it and refuses to lock, rather than
 # shipping a lock screen that cannot check anything.

@@ -15,6 +15,8 @@
 #include <QGuiApplication>
 #include <QInputMethod>
 #include <QKeyEvent>
+#include <QPointer>
+#include <QSet>
 #include <QTimer>
 #include <QVariantMap>
 
@@ -25,6 +27,7 @@
 #include <QWaylandInputMethodControl>
 #include <QWaylandSeat>
 #include <QWaylandSurface>
+#include <QtWaylandCompositor/private/qwaylandsurface_p.h>
 
 // org.freedesktop.Notifications. Apps on the shell's private session bus call
 // this; without it GTK apps log "The name org.freedesktop.Notifications was not
@@ -206,9 +209,11 @@ public:
         if (m_compositor->defaultSeat()) {
             connect(m_compositor->defaultSeat(), &QWaylandSeat::keyboardFocusChanged, this,
                     [this](QWaylandSurface *focus, QWaylandSurface *) {
-                        if (!focus)   // the app went away without sending disable
-                            setWantsInput(false);
+                        m_focus = focus;
+                        m_dismissed = false;   // a new window gets a fresh chance
+                        update();
                     });
+            m_focus = m_compositor->defaultSeat()->keyboardFocus();
         }
         connect(&m_find, &QTimer::timeout, this, &InputMethodBridge::findTextInput);
         m_find.start(1000);
@@ -242,8 +247,10 @@ private slots:
             if (qstrcmp(name, "QWaylandTextInputV3") != 0)
                 continue;
             m_textInput = child;
-            connect(child, SIGNAL(surfaceEnabled(QWaylandSurface *)), this, SLOT(enable()));
-            connect(child, SIGNAL(surfaceDisabled(QWaylandSurface *)), this, SLOT(disable()));
+            connect(child, SIGNAL(surfaceEnabled(QWaylandSurface *)),
+                    this, SLOT(onSurfaceEnabled(QWaylandSurface *)));
+            connect(child, SIGNAL(surfaceDisabled(QWaylandSurface *)),
+                    this, SLOT(onSurfaceDisabled(QWaylandSurface *)));
             connect(child, &QObject::destroyed, this, [this] { m_textInput = nullptr; });
             qWarning("lumen: text-input v3 hooked, keyboard will follow text fields");
             m_find.stop();
@@ -251,10 +258,46 @@ private slots:
         }
     }
 
-    void enable() { setWantsInput(true); }
-    void disable() { setWantsInput(false); }
+    // text-input state is per surface. Settings enables input for its search
+    // entry while it is starting, so without this the keyboard came up over
+    // every app and stayed there.
+    void onSurfaceEnabled(QWaylandSurface *surface)
+    {
+        if (!surface)
+            return;
+        if (!m_enabled.contains(surface)) {
+            // a client that dies never sends disable, so forget it when it goes
+            connect(surface, &QObject::destroyed, this, [this, surface] {
+                m_enabled.remove(surface);
+                update();
+            });
+        }
+        m_enabled.insert(surface);
+        m_dismissed = false;
+        update();
+    }
+
+    void onSurfaceDisabled(QWaylandSurface *surface)
+    {
+        m_enabled.remove(surface);
+        update();
+    }
+
+public:
+    // The keyboard's own dismiss key: stays down until the client asks again
+    // or the focused window changes.
+    Q_INVOKABLE void dismiss()
+    {
+        m_dismissed = true;
+        update();
+    }
 
 private:
+    void update()
+    {
+        setWantsInput(!m_dismissed && m_focus && m_enabled.contains(m_focus.data()));
+    }
+
     void setWantsInput(bool wants)
     {
         if (wants == m_wantsInput)
@@ -265,6 +308,9 @@ private:
 
     QWaylandCompositor *m_compositor = nullptr;
     QObject *m_textInput = nullptr;
+    QSet<QWaylandSurface *> m_enabled;   // surfaces that asked for input
+    QPointer<QWaylandSurface> m_focus;
+    bool m_dismissed = false;
     QTimer m_find;
     int m_tries = 0;
     bool m_wantsInput = false;
@@ -287,6 +333,8 @@ public:
     {
         if (qGuiApp)
             qGuiApp->installEventFilter(this);
+        m_longPress.setSingleShot(true);
+        connect(&m_longPress, &QTimer::timeout, this, &PowerManager::powerKeyHeld);
     }
 
     bool screenOn() const { return m_screenOn; }
@@ -308,26 +356,37 @@ public:
 signals:
     void screenOnChanged();
     void powerKeyPressed();
+    void powerKeyHeld();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
-        if (event->type() == QEvent::KeyPress) {
-            switch (static_cast<QKeyEvent *>(event)->key()) {
-            case Qt::Key_PowerOff:
-            case Qt::Key_PowerDown:
-            case Qt::Key_Standby:
-            case Qt::Key_Sleep:
-                emit powerKeyPressed();
+        if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
+            auto *key = static_cast<QKeyEvent *>(event);
+            if (isPowerKey(key->key())) {
+                if (key->isAutoRepeat())
+                    return true;   // held down: the timer decides, not repeats
+                if (event->type() == QEvent::KeyPress) {
+                    m_longPress.start(700);
+                } else {
+                    const bool wasLong = !m_longPress.isActive();
+                    m_longPress.stop();
+                    if (!wasLong)
+                        emit powerKeyPressed();   // short press: screen on/off
+                }
                 return true;   // never pass the power key to an app
-            default:
-                break;
             }
         }
         return QObject::eventFilter(watched, event);
     }
 
 private:
+    static bool isPowerKey(int key)
+    {
+        return key == Qt::Key_PowerOff || key == Qt::Key_PowerDown || key == Qt::Key_Standby
+                || key == Qt::Key_Sleep;
+    }
+
     static void write(const QString &path, const QString &value)
     {
         QFile f(path);
@@ -335,6 +394,7 @@ private:
             f.write(value.toUtf8());
     }
 
+    QTimer m_longPress;
     bool m_screenOn = true;
 };
 
@@ -391,3 +451,42 @@ inline bool Authenticator::check(const QString &user, const QString &secret)
     return result == PAM_SUCCESS;
 }
 #endif
+
+// Lets a wl_surface take a new role after its xdg_surface is destroyed.
+//
+// Qt's compositor sets QWaylandSurfacePrivate::role when an xdg_surface gains
+// a role and never clears it -- QWaylandXdgPopupPrivate::xdg_popup_destroy is
+// a stub that only prints "Not implemented". GTK reuses one wl_surface for
+// successive popovers, menus and its touch text handles, so the next
+// get_xdg_surface on that surface is refused:
+//
+//   wl_display.error(xdg_wm_base@16, 0, "wl_surface@28, already has role xdg_popup")
+//
+// and the client is killed with "Error 71 (Protocol error)". Reproduced
+// deterministically with a GTK popover popped up and down (DECISIONS 034).
+// wlroots and mutter both tie the role to the role object's lifetime, which is
+// what this restores. It needs one private member, so the shell pins Qt's
+// version (qt6-wayland-private-dev must match libqt6waylandcompositor6).
+class SurfaceRoleFix : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+
+    // Called from QML for every xdg_surface that gains a role.
+    Q_INVOKABLE void watch(QObject *xdgSurfaceObject)
+    {
+        if (!xdgSurfaceObject)
+            return;
+        // Read the surface now: at destroyed() time the xdg_surface is already
+        // half gone and its properties are not safe to touch.
+        auto *surface = xdgSurfaceObject->property("surface").value<QWaylandSurface *>();
+        if (!surface)
+            return;
+        QPointer<QWaylandSurface> guard(surface);
+        connect(xdgSurfaceObject, &QObject::destroyed, this, [guard] {
+            if (guard)
+                QWaylandSurfacePrivate::get(guard)->role = nullptr;
+        });
+    }
+};

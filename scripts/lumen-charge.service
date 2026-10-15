@@ -1,0 +1,17 @@
+# Raise the charger input limit, whichever session is running.
+#
+# Lumen never negotiates USB-PD -- that is Android's Type-C power HAL -- so the
+# charger sits at the 100 mA USB default and the phone discharges while plugged
+# in (measured -386 mA with the panel at full brightness). The Lumen shell's own
+# unit does this too; this unit covers a Phosh session as well.
+[Unit]
+Description=Raise the charger input limit (no USB-PD negotiation on Lumen)
+After=sysinit.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo 1500000 > /sys/class/power_supply/main-charger/current_max'
+
+[Install]
+WantedBy=multi-user.target

@@ -17,11 +17,14 @@ Item {
     property int mode: 0                // 0 = letters, 1 = numbers/symbols (Item.layer is FINAL, hence mode)
     property bool shift: false
 
+    signal dismissRequested()
+
     implicitHeight: grid.height + 16
     // Keys are sized from the screen width, not fixed: the panel is 540 dp
     // wide at scale 2 and fixed 32 dp keys left a third of it empty.
     readonly property real keyGap: 4
     readonly property real unit: (width - 2 * keyGap - 9 * keyGap) / 10
+    readonly property real keyHeight: 62
 
     readonly property var letterRows: [
         ["q","w","e","r","t","y","u","i","o","p"],
@@ -98,14 +101,25 @@ Item {
             }
             Key {
                 label: "⌫"
-                width: 46
+                width: kbd.unit * 1.5
                 onActivated: kbd.sendKey(Qt.Key_Backspace)
             }
             Key {
                 label: "↵"
-                width: 46
+                width: kbd.unit * 1.5
                 accentKey: true
                 onActivated: kbd.sendKey(Qt.Key_Return)
+            }
+        }
+
+        Row {   // a way out: a client that keeps input focus never asks us to hide
+            anchors.horizontalCenter: parent.horizontalCenter
+            spacing: kbd.keyGap
+            Key {
+                label: "⌄  hide keyboard"
+                width: kbd.unit * 5
+                height: 34
+                onActivated: kbd.dismissRequested()
             }
         }
     }
@@ -119,14 +133,14 @@ Item {
         signal activated()
 
         width: kbd.unit
-        height: 50
+        height: kbd.keyHeight
         color: press.pressed || held ? kbd.accent : (accentKey ? "#1d1d1d" : "#1d1d1d")
         border { color: press.pressed || held ? kbd.accent : "#2a2a2a"; width: 1 }
 
         Text {
             anchors.centerIn: parent
             color: "white"
-            font { pixelSize: key.label.length > 1 ? 13 : 20; weight: Font.Light }
+            font { pixelSize: key.label.length > 1 ? 14 : 24; weight: Font.Light }
             text: key.label
         }
         MouseArea {
