@@ -232,3 +232,60 @@ STILL FAILING after boot (Stage 2 work, not Stage 1):
   nfcd.service, plymouth-start.service, runonce@hostname.service
 /android/system IS mounted (apex, bin, build.prop, fonts visible), so the GSI itself
 is fine -- the container runtime is the next thing to debug.
+
+
+================================================================================
+MILESTONE 8 — STAGE 2 BEGINS: the Android container runs (2026-10-15 02:25)
+================================================================================
+    $ sudo lxc-attach -n android -- /system/bin/ps -A
+    root 1 init / ueventd / logd / servicemanager / hwservicemanager / vold / apexd
+    99 processes
+    $ sudo lxc-attach -n android -- getprop ro.product.device  ->  bluejay
+    $ ... getprop ro.build.version.sdk                         ->  36
+    $ lshal: HIDL services registered (sensorservice, cas, media.c2, ...)
+
+Three defects, each found from a real error message:
+
+1. NAMESPACES. `lxc-start` failed with "Invalid argument - Failed to clone a new
+   set of namespaces". Verified with unshare: this kernel can clone mnt/uts/net/
+   pid/cgroup/time but NOT ipc or user — /proc/self/ns has no ipc or user entry,
+   because CONFIG_IPC_NS needs SYSVIPC and CONFIG_USER_NS is off, and both are KMI
+   poison on Tensor (turn them on and no stock vendor module loads). LXC clones ipc
+   by default. Fix: name the namespaces explicitly in the container config
+     lxc.namespace.clone = mnt pid uts net
+   (`lxc.namespace.keep = ipc` did NOT work; the explicit clone list did.)
+   Android uses binder, not SysV IPC, so nothing is lost.
+
+2. NO /dev/null IN THE CONTAINER. With lxc.autodev = 0 and a bare tmpfs on /dev,
+   LXC could not set up init's stdio: "Can't open /dev/null", then
+   "Child <pid> ended on signal Hangup(1)". Fix: bind the host nodes in
+     lxc.mount.entry = /dev/null dev/null none bind,create=file 0 0
+   (plus zero/full/random/urandom/ashmem as optional).
+
+3. THE PHONE'S VENDOR PARTITION WAS NEVER MOUNTED. Android init got to second
+   stage and aborted:
+     init: init second stage started!
+     init: Failed to read /vendor/etc/selinux/plat_sepolicy_vers.txt
+     init: Could not read vendor SELinux version
+     init: InitFatalReboot: signal 6   (SelinuxGetVendorAndroidVersion -> PropertyInit)
+   The container's /vendor was only Droidian's thin overlay (etc, lib, lib64 plus
+   libselinux_stubs.so) layered over the GSI's own empty /vendor. The initrd's
+   parse-android-dynparts HAD mapped the real partitions (/dev/mapper/vendor_a,
+   system_a, product_a, vendor_dlkm_a all present) but nothing mounted vendor.
+   Fix (manual for now): mount /dev/mapper/vendor_a at
+   /var/lib/lxc/android/rootfs/vendor before starting the container.
+
+TO MAKE PERMANENT (all three are currently on-device edits):
+  * container config lines 1 and 2 -> into the rootfs overlay in
+    scripts/make-rootfs.sh so a rebuilt image carries them.
+  * vendor mount -> properly it belongs in the initrd (it already dmsetups super)
+    or in a systemd unit ordered before lxc@android; note Droidian's own
+    var-lib-lxc-android-rootfs-vendor.mount unit mounts the overlay, so the real
+    vendor must land underneath it rather than replacing it (this session replaced
+    it, which drops libselinux_stubs.so — fine for bring-up, revisit for HALs).
+
+NEXT: libhybris is installed on the Debian side with eglplatform_hwcomposer.so and
+/usr/bin/test_hwcomposer. Running that is the first real test of the GPU/display
+path on Tensor/Mali-G78 — the open question in DECISIONS 008 and the main risk for
+Stage 5a. No Halium-family port has done big-Valhall before (per the LuneOS README),
+so expect to need the Mali patches Droidian/FuriLabs carry.
