@@ -724,6 +724,19 @@ WaylandCompositor {
                 onDismiss: (id) => comp.dismissNotification(id)
                 onClearAll: comp.clearNotifications()
                 onCloseRequested: comp.panelOpen = false
+                radiosUp: sysStatus.radios
+                onStartRadios: {
+                    comp.panelOpen = false
+                    notifier.post("Lumen", "Starting the radios",
+                                  "Wi-Fi, Bluetooth and the camera HALs need the Android container.")
+                    // Hand it to systemd rather than running it as a child of
+                    // the compositor: the container then has its own cgroup and
+                    // survives a shell restart, and its output goes to the
+                    // journal instead of nowhere. The unit stays disabled at
+                    // boot on purpose (DECISIONS 025).
+                    launcher.launch(["systemctl", "start", "--no-block",
+                                     "lumen-android.service"])
+                }
                 onOpenSettings: {
                     comp.panelOpen = false
                     comp.launch("org.gnome.Settings", appModel.get("org.gnome.Settings").exec)

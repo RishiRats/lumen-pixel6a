@@ -4,6 +4,12 @@
 # rebooted itself about 45 s into two consecutive boots -- the same failure as
 # DECISIONS 025, which a late start does not avoid. Only the third boot stuck.
 # Start the container by hand instead:  sudo lumen-session container
+# or tap "Start radios" in the notification panel, which starts this unit.
+#
+# NOTE: the container can only be started once per boot. A restart fails with
+# Android init exiting 11 right after "init second stage started!" (see
+# milestone.txt), so if it has already been started and stopped, the phone
+# needs a reboot before the radios can come back.
 # Kept here because the unit is still the right shape if the underlying HAL
 # failure is ever fixed, and because it documents the boot-slot confirmation.
 #
@@ -25,6 +31,11 @@ Wants=lumen-shell.service
 [Service]
 Type=oneshot
 RemainAfterExit=yes
+# LXC must own its cgroup subtree, and the container's processes must not be
+# reaped when this oneshot finishes -- without these the unit reports success
+# while the container never actually comes up.
+Delegate=yes
+KillMode=none
 # Give the shell a moment to have the display and input settled.
 ExecStartPre=/bin/sleep 8
 ExecStart=/usr/local/sbin/lumen-android-prepare

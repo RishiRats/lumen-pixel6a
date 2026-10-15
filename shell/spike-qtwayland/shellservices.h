@@ -61,6 +61,13 @@ public:
         return id;
     }
 
+    // The shell's own notifications (it owns the name, so it may as well talk
+    // to itself rather than spawn notify-send).
+    Q_INVOKABLE uint post(const QString &appName, const QString &summary, const QString &body)
+    {
+        return notify(appName, 0, QString(), summary, body, {}, {}, 5000);
+    }
+
     Q_INVOKABLE void close(uint id, int reason = 3)
     {
         emit closed(id, reason);
@@ -145,6 +152,7 @@ class SysStatus : public QObject
     Q_PROPERTY(bool wifi MEMBER m_wifi NOTIFY changed)          // associated
     Q_PROPERTY(int wifiSignal MEMBER m_wifiSignal NOTIFY changed) // 0..100
     Q_PROPERTY(bool bluetooth MEMBER m_bluetooth NOTIFY changed)  // adapter on
+    Q_PROPERTY(bool radios MEMBER m_radios NOTIFY changed)        // Android container up
 public:
     explicit SysStatus(QObject *parent = nullptr) : QObject(parent)
     {
@@ -167,10 +175,12 @@ private slots:
         const bool wifi = read(QStringLiteral("/sys/class/net/wlan0/carrier")) == QLatin1String("1");
         const int signal = wifi ? wifiStrength() : 0;
         const bool bluetooth = bluetoothEnabled();
+        const bool radios = containerRunning();
 
         if (battery == m_battery && charging == m_charging && wifi == m_wifi
-            && signal == m_wifiSignal && bluetooth == m_bluetooth)
+            && signal == m_wifiSignal && bluetooth == m_bluetooth && radios == m_radios)
             return;
+        m_radios = radios;
         m_battery = battery;
         m_charging = charging;
         m_wifi = wifi;
@@ -208,6 +218,30 @@ private slots:
         return qBound(0, ap.property("Strength").toInt(), 100);
     }
 
+    // Is the Android container up?
+    //
+    // Not the cgroup: it outlives a stop, and so do seven core services --
+    // lxc-stop -k cannot reap them without a pid namespace, which this port
+    // cannot have (DECISIONS 022). The container's own init does exit, so that
+    // is the honest marker.
+    static bool containerRunning()
+    {
+        const QDir proc(QStringLiteral("/proc"));
+        const QStringList pids = proc.entryList(QStringList() << QStringLiteral("[0-9]*"),
+                                                QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QString &pid : pids) {
+            if (read(QStringLiteral("/proc/") + pid + QStringLiteral("/comm"))
+                != QLatin1String("init"))
+                continue;
+            QFile cmdline(QStringLiteral("/proc/") + pid + QStringLiteral("/cmdline"));
+            if (!cmdline.open(QIODevice::ReadOnly))
+                continue;
+            if (cmdline.readAll().startsWith("/system/bin/init"))
+                return true;
+        }
+        return false;
+    }
+
     // There is no Bluetooth adapter on this image yet: /sys/class/bluetooth is
     // empty, because the radio needs the Android HAL bridged to BlueZ
     // (bluebinder). Ask BlueZ, so the indicator appears by itself once that
@@ -239,6 +273,7 @@ private:
     bool m_wifi = false;
     int m_wifiSignal = 0;
     bool m_bluetooth = false;
+    bool m_radios = false;
 };
 
 // Tells the shell when a client wants a keyboard.

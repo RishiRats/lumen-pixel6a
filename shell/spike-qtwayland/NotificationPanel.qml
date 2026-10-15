@@ -18,6 +18,9 @@ Item {
     signal clearAll()
     signal closeRequested()
     signal openSettings()
+    signal startRadios()
+
+    property bool radiosUp: false
 
     Rectangle { anchors.fill: parent; color: "#0a0a0a" }
 
@@ -73,6 +76,23 @@ Item {
                 font.pixelSize: 13; text: "All settings"
             }
             MouseArea { anchors.fill: parent; onClicked: panel.openSettings() }
+        }
+        Rectangle {   // Wi-Fi, Bluetooth and the camera live in the Android
+                      // container, which cannot be started at boot (DECISIONS
+                      // 025), so it is one tap here rather than a laptop.
+            width: 104; height: 40
+            color: panel.radiosUp ? "#161616" : panel.accent
+            border { color: panel.radiosUp ? "#2a2a2a" : panel.accent; width: 1 }
+            Text {
+                anchors.centerIn: parent; color: "white"
+                font.pixelSize: 13
+                text: panel.radiosUp ? "Radios on" : "Start radios"
+            }
+            MouseArea {
+                anchors.fill: parent
+                enabled: !panel.radiosUp
+                onClicked: panel.startRadios()
+            }
         }
         Rectangle {
             width: 100; height: 40

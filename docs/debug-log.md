@@ -385,3 +385,22 @@ After the boot flash, two things decided whether the phone was usable without a 
 
 So: the phone boots to the shell by itself, with the charger limit applied by `lumen-charge.service`,
 and one command brings up the radios.
+
+## 2026-10-15 (night) — starting the radios from the phone itself
+The container cannot start at boot, so the shell now has a **"Start radios"** quick action in the
+notification panel: it posts a notification and hands `lumen-android.service` to systemd
+(`systemctl start --no-block`), rather than running `lxc-start` as a child of the compositor, so the
+container gets its own cgroup and survives a shell restart. The unit needs `Delegate=yes` and
+`KillMode=none`, or it reports success while the container never comes up.
+
+Caveats learned while testing it:
+- **The container starts once per boot.** A restart fails (Android init exits 11, milestone.txt), so
+  after stopping it the phone must be rebooted before the radios can come back. The button is
+  therefore a once-per-boot action, not a toggle.
+- **Wi-Fi survives the container stopping** -- `wlan0` stays associated, so the container is only
+  needed to bring the radios *up*.
+- "Is the container running" is not the cgroup (it outlives a stop, and seven core services stay in
+  it because `lxc-stop -k` cannot reap them without a pid namespace) -- it is whether the container's
+  own `/system/bin/init` is alive.
+- GNOME Console is installed, so the same thing can be done on the phone with a terminal: apps are
+  launched as root by the shell, so `lumen-session container` needs no sudo.
