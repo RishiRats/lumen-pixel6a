@@ -1,0 +1,48 @@
+# The Lumen shell as the phone's session: it is the Wayland compositor, so it
+# owns the display from boot and nothing else may touch DRM (phosh must be
+# disabled, not just stopped).
+#
+# Install with scripts/install-shell-service.sh. Every environment variable
+# here is explained in run-on-phone.sh -- they are all measured requirements of
+# the 6a's downstream DPU and of Droidian's EGL setup, not preferences.
+[Unit]
+Description=Lumen tile-UI shell (Wayland compositor)
+After=systemd-user-sessions.service dbus.service
+Conflicts=phosh.service getty@tty7.service
+
+[Service]
+Type=simple
+# The DPU drops into panel self-refresh when the compositor idles and the panel
+# blanks seconds after the first frame; and wlroots-style gamma LUTs leave the
+# DQE's regamma block enabled in hardware, which poisons our colour. Both are
+# cleared before the shell starts. The charger input limit is raised because
+# Lumen never negotiates USB-PD (Android's Type-C HAL does that), so the phone
+# discharges at 100 mA while plugged in.
+ExecStartPre=-/bin/sh -c 'echo 0 > /sys/devices/platform/1c300000.drmdecon/hibernation'
+ExecStartPre=-/bin/sh -c 'echo Y > /sys/kernel/debug/dri/0/crtc-0/dqe/force_disabled'
+ExecStartPre=-/bin/sh -c 'echo 1500000 > /sys/class/power_supply/main-charger/current_max'
+ExecStartPre=-/bin/sh -c 'echo 4095 > /sys/class/backlight/panel0-backlight/brightness'
+ExecStartPre=/bin/mkdir -p /run/user/0
+ExecStartPre=/bin/chmod 700 /run/user/0
+
+WorkingDirectory=/opt/lumen-shell
+ExecStart=/opt/lumen-shell/lumen-shell-spike
+
+Environment=LD_PRELOAD=/usr/local/lib/lumen-drm-shim.so
+Environment=__EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json
+Environment=XDG_RUNTIME_DIR=/run/user/0
+Environment=QT_QPA_PLATFORM=eglfs
+Environment=QT_QPA_EGLFS_INTEGRATION=eglfs_kms
+Environment=QT_QPA_EGLFS_KMS_ATOMIC=1
+Environment=QT_QPA_EGLFS_HIDECURSOR=1
+Environment=QT_WAYLAND_HARDWARE_INTEGRATION=shm-emulation-server
+Environment=QT_SCALE_FACTOR=2
+Environment=LUMEN_SPIKE_OUTPUT_SCALE=2
+Environment=QT_IM_MODULE=qtvirtualkeyboard
+Environment=QT_FORCE_STDERR_LOGGING=1
+
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

@@ -44,6 +44,20 @@ Item {
             text: panel.battery + "%" + (panel.charging ? " — charging" : "")
         }
     }
+    // Drag the header back up to dismiss the panel. The strip at the bottom of
+    // the panel is under the shell's bottom-edge gesture, which is declared
+    // later and therefore wins, so the panel needs a grab of its own up here.
+    MouseArea {
+        anchors { left: parent.left; right: parent.right; top: parent.top }
+        height: header.y + header.height + 12
+        property real startY: 0
+        property real dy: 0
+        onPressed: (m) => { startY = m.y; dy = 0 }
+        onPositionChanged: (m) => dy = m.y - startY
+        onReleased: if (dy < -30) panel.closeRequested()
+        onCanceled: dy = 0
+    }
+
     property date now: new Date()
     Timer { interval: 10000; running: panel.visible; repeat: true; onTriggered: panel.now = new Date() }
 

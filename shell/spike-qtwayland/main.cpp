@@ -167,8 +167,14 @@ int main(int argc, char *argv[])
     NotificationServer notifier;
     new NotificationAdaptor(&notifier);
     SysStatus sysStatus;
+    InputMethodBridge imBridge;
+    PowerManager powerManager;
+    Authenticator authenticator;
     engine.rootContext()->setContextProperty("notifier", &notifier);
     engine.rootContext()->setContextProperty("sysStatus", &sysStatus);
+    engine.rootContext()->setContextProperty("imBridge", &imBridge);
+    engine.rootContext()->setContextProperty("powerManager", &powerManager);
+    engine.rootContext()->setContextProperty("authenticator", &authenticator);
     QObject::connect(&launcher, &Launcher::sessionBusReady, &app, [&notifier](const QString &addr) {
         auto bus = QDBusConnection::connectToBus(addr, QStringLiteral("lumen-session"));
         if (!bus.isConnected()) {

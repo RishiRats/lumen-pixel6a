@@ -1,5 +1,4 @@
 import QtQuick
-import QtQuick.VirtualKeyboard
 import QtQuick.Window
 import QtWayland.Compositor
 import QtWayland.Compositor.XdgShell
@@ -11,6 +10,7 @@ WaylandCompositor {
     socketName: socketOverride || "lumen-0"
 
     ListModel { id: apps }              // one entry per open app window: { surf }
+    ListModel { id: popups }            // menus, GTK's touch text handles: { surf, px, py }
     property string view: "start"      // "start" | "app" | "recents"
     property int current: -1           // index into apps of the app on screen
     property real pull: 0              // 0..1, how far the bottom gesture has dragged
@@ -38,6 +38,25 @@ WaylandCompositor {
     property string toastBody: ""
 
     ListModel { id: notifModel }   // newest first; fed by the shell's own server
+
+    // ---- lock screen / power key ------------------------------------------
+    property bool locked: false
+
+    Connections {
+        target: powerManager
+        function onPowerKeyPressed() {
+            if (powerManager.screenOn) {
+                // Lock only if we can actually check a password; see
+                // Authenticator in shellservices.h.
+                comp.locked = authenticator.available
+                comp.panelOpen = false
+                comp.toastId = 0
+                powerManager.setScreenOn(false)
+            } else {
+                powerManager.setScreenOn(true)
+            }
+        }
+    }
 
     Connections {
         target: notifier
@@ -381,6 +400,7 @@ WaylandCompositor {
                         inputEventsEnabled: true
                         touchEventsEnabled: true
                         focusOnClick: true
+                        autoCreatePopupItems: true
                         focus: index === comp.current
                         onSurfaceDestroyed: comp.appClosed(index)
                         // Apps that keep running in the background (GNOME Software,
@@ -654,31 +674,58 @@ WaylandCompositor {
                 }
             }
 
-            InputPanel {   // Qt Virtual Keyboard, driven by zwp_text_input_v3
-                id: inputPanel
+            Keyboard {   // our own OSK; rises when a client focuses a text field
+                id: keyboard
                 anchors { left: parent.left; right: parent.right }
+                height: implicitHeight
                 y: active ? parent.height - height : parent.height
                 z: 80
+                seat: comp.defaultSeat
+                accent: comp.accent
+                property bool active: imBridge.wantsInput && !comp.locked
                 Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
+                onActiveChanged: console.warn("lumen: keyboard " + (active ? "up" : "down"))
+            }
+
+            LockScreen {
+                id: lockScreen
+                anchors.fill: parent
+                z: 90
+                visible: comp.locked
+                accent: comp.accent
+                topInset: comp.topInset
+                battery: sysStatus.battery
+                charging: sysStatus.charging
+                onUnlocked: { comp.locked = false; reset() }
+                onVisibleChanged: if (visible) reset()
             }
 
             MouseArea {   // bottom edge: swipe up = home, swipe up and hold = recents
                 id: bottomEdge
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 height: 24
-                enabled: comp.view !== "recents"
+                // also live while the panel is open: it covers this strip, so
+                // this is the gesture the user reaches for to put it away
+                enabled: comp.view !== "recents" || comp.panelOpen
                 preventStealing: true
                 property real startY: 0
                 property bool held: false
 
                 onPressed: (m) => { startY = m.y; held = false }
                 onPositionChanged: (m) => {
+                    if (comp.panelOpen)
+                        return
                     const dy = Math.max(0, startY - m.y)
                     comp.pull = Math.min(1, dy / win.height)
                     if (dy > 100 && !held) holdTimer.restart()   // fires once the finger rests
                 }
                 onReleased: {
                     holdTimer.stop()
+                    if (comp.panelOpen) {   // put the notification panel away
+                        comp.panelOpen = false
+                        comp.pull = 0
+                        return
+                    }
                     const swiped = comp.pull > 0.08
                     comp.pull = 0
                     if (held) return                                // already in recents
@@ -720,6 +767,9 @@ WaylandCompositor {
     }
 
     Component.onCompleted: {
+        // Qt keeps a client's text-input state but never asks for a keyboard,
+        // so the bridge watches the focused surface and drives the input panel.
+        imBridge.attach(comp)
         launcher.startSession(comp.socketName)
         if (autoLaunch.length) autoTimer.start()
         pager.currentIndex = startPage
@@ -727,6 +777,15 @@ WaylandCompositor {
     }
 
     XdgShell {
+        // A popup with no item is never configured, and the client is killed
+        // with "Error 71 (Protocol error)" as soon as it commits -- which is
+        // what happened on every tap in a text field, because GTK's touch text
+        // handle (the blue droplet) is a popup. Menus died the same way.
+        onPopupCreated: (popup, xdgSurface) => {
+            console.warn("lumen: popup at " + popup.unconstrainedPosition.x + ","
+                         + popup.unconstrainedPosition.y)
+        }
+
         onToplevelCreated: (toplevel, xdgSurface) => {
             console.warn("lumen: toplevel created appId=" + toplevel.appId)
             toplevel.sendMaximized(Qt.size(win.width, win.height - comp.topInset))
