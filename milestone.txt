@@ -495,3 +495,50 @@ DIAGNOSTIC RULES LEARNED HERE
   ro.boot.bootreason` THERE, before any `adb reboot bootloader` -- rebooting
   overwrites it (done wrong twice now).
 * ramoops has never survived one of these resets; the journal always has.
+
+
+================================================================================
+MILESTONE 10 — container runs stably; the resets were the MODEM (2026-10-15 05:50)
+================================================================================
+THE RESET CAUSE: Android init bringing up the Shannon modem. Shadowing five
+vendor rc files with an empty file (bind-mount over them, vendor stays ro) makes
+the container stable:
+    /vendor/etc/init/cbd.rc                       (Samsung CP boot daemon)
+    /vendor/etc/init/rfsd.rc                      (RFS-daemon)
+    /vendor/etc/init/pktrouter.rc
+    /vendor/etc/init/init.modem_logging_control.rc
+    /vendor/etc/init/init.shared_modem_platform_l.rc
+Before: reset within ~20 s, four times across two sessions. After: 80 processes,
+running for minutes, phone fully alive. The modem is not needed for graphics, so
+this is a fine trade for now; revisit when telephony matters (Stage 2's radio).
+
+WHAT THAT UNLOCKED
+* The graphics HALs now start and STAY up:
+      android.hardware.graphics.allocator-V2-service   (running)
+      android.hardware.graphics.composer@2.4-service   (running, idle in nanosleep)
+      lshal: android.hardware.graphics.composer@2.4::IComposer/default listed
+  Previously the composer crash-looped and init SIGKILLed it.
+* libhybris can now load bionic. apexd never activates com.android.runtime, so
+  /apex/com.android.runtime does not exist and every hybris client died with
+  "library libc.so not found". The apex is just a zip of an ext4 image, so:
+      unzip -p /android/system/apex/com.android.runtime.apex apex_payload.img \
+          > /var/lumen/runtime-payload.img
+      mount -o ro,loop /var/lumen/runtime-payload.img /var/lumen/apex-runtime
+      export HYBRIS_LD_LIBRARY_PATH=/var/lumen/apex-runtime/lib64/bionic:\
+  /android/system/lib64:/vendor/lib64:/odm/lib64:/android/system/lib64/vndk-sp
+  After that hybris loads and the "libc.so not found" errors are gone.
+
+WHERE IT STANDS NOW
+`test_hwcomposer` gets further and then fails with
+    create_hwcomposer_window(): Assertion `err == 0' failed
+because it wants the LEGACY HWC module (hw_get_module "hwcomposer", i.e. a
+dlopen-able hwcomposer.gs101.so). Android 16 vendors do not ship one -- the
+composer is a HIDL/AIDL service, which we now have running. So test_hwcomposer is
+the wrong tool here, not proof that the path is dead.
+
+NEXT: find the client that speaks composer@2.4. Droidian ships phosh/phoc built
+for Halium devices; starting phosh is the cheapest way to find out whether this
+device's display path works through their stack (and if it does, read how). The
+alternative is a Qt QPA plugin that talks to the HIDL composer -- Sailfish and
+AsteroidOS do this on Qt 5 (qt5-qpa-hwcomposer-plugin); there is no upstream Qt 6
+equivalent, which DECISIONS 008 already flagged as Stage 5a's main risk.
