@@ -682,7 +682,9 @@ WaylandCompositor {
                 z: 80
                 seat: comp.defaultSeat
                 accent: comp.accent
+                // only over a running app: a dead client cannot send disable
                 property bool active: imBridge.wantsInput && !comp.locked
+                                      && comp.view === "app" && apps.count > 0
                 Behavior on y { NumberAnimation { duration: 180; easing.type: Easing.OutQuad } }
                 onActiveChanged: console.warn("lumen: keyboard " + (active ? "up" : "down"))
             }

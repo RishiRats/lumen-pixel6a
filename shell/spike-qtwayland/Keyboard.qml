@@ -18,6 +18,10 @@ Item {
     property bool shift: false
 
     implicitHeight: grid.height + 16
+    // Keys are sized from the screen width, not fixed: the panel is 540 dp
+    // wide at scale 2 and fixed 32 dp keys left a third of it empty.
+    readonly property real keyGap: 4
+    readonly property real unit: (width - 2 * keyGap - 9 * keyGap) / 10
 
     readonly property var letterRows: [
         ["q","w","e","r","t","y","u","i","o","p"],
@@ -69,9 +73,9 @@ Item {
             }
         }
 
-        Row {   // shift, layer switch, space, backspace, enter
+        Row {   // shift, mode switch, space, backspace, enter
             anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 4
+            spacing: kbd.keyGap
 
             Key {
                 label: kbd.mode === 0 ? "⇧" : "123"
@@ -84,12 +88,12 @@ Item {
             }
             Key {
                 label: kbd.mode === 0 ? "&123" : "abc"
-                width: 52
+                width: kbd.unit * 1.5
                 onActivated: kbd.mode = kbd.mode === 0 ? 1 : 0
             }
             Key {
                 label: "space"
-                width: 120
+                width: kbd.unit * 4 + kbd.keyGap * 3
                 onActivated: kbd.send(" ")
             }
             Key {
@@ -114,15 +118,15 @@ Item {
         property bool held: false
         signal activated()
 
-        width: 32
-        height: 44
+        width: kbd.unit
+        height: 50
         color: press.pressed || held ? kbd.accent : (accentKey ? "#1d1d1d" : "#1d1d1d")
         border { color: press.pressed || held ? kbd.accent : "#2a2a2a"; width: 1 }
 
         Text {
             anchors.centerIn: parent
             color: "white"
-            font { pixelSize: key.label.length > 1 ? 12 : 17; weight: Font.Light }
+            font { pixelSize: key.label.length > 1 ? 13 : 20; weight: Font.Light }
             text: key.label
         }
         MouseArea {

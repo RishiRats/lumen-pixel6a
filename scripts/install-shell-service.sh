@@ -17,8 +17,15 @@ echo "== building in $SRC"
 cmake -S "$SRC" -B "$SRC/build" -G Ninja >/dev/null
 cmake --build "$SRC/build" -j"$(nproc)"
 
-echo "== the DRM pitch shim (the DPP ignores pitches[0]; see DECISIONS 027)"
-cc -O2 -shared -fPIC -o /usr/local/lib/lumen-drm-shim.so "$SRC/lumen-drm-shim.c" -ldl
+if [ -f "$SRC/lumen-drm-shim.c" ]; then
+    echo "== the DRM pitch shim (the DPP ignores pitches[0]; see DECISIONS 027)"
+    cc -O2 -shared -fPIC -o /usr/local/lib/lumen-drm-shim.so "$SRC/lumen-drm-shim.c" -ldl
+elif [ -f /usr/local/lib/lumen-drm-shim.so ]; then
+    echo "== the DRM pitch shim is already installed"
+else
+    echo "!! no lumen-drm-shim.c and no installed shim: the display will be sheared"
+    exit 1
+fi
 
 echo "== installing to $DEST"
 install -d "$DEST"

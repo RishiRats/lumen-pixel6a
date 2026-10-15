@@ -203,6 +203,13 @@ public:
             qWarning("lumen: input-method bridge got no compositor");
             return;
         }
+        if (m_compositor->defaultSeat()) {
+            connect(m_compositor->defaultSeat(), &QWaylandSeat::keyboardFocusChanged, this,
+                    [this](QWaylandSurface *focus, QWaylandSurface *) {
+                        if (!focus)   // the app went away without sending disable
+                            setWantsInput(false);
+                    });
+        }
         connect(&m_find, &QTimer::timeout, this, &InputMethodBridge::findTextInput);
         m_find.start(1000);
         findTextInput();
