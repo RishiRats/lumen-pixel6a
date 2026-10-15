@@ -133,3 +133,20 @@ Desk research only. Nothing has been tested on the device yet.
 **Result:** Stage 1's exit criterion met — Droidian 101 boots on our 6.1.145 kernel and `ssh droidian@10.15.19.82` works over USB. `lxc@android` still fails; that is Stage 2.
 
 **Also recorded:** a panic cannot reboot this phone ("Reboot failed -- System halted"); the SoC watchdog does it ~90 s later, which is why ramoops survives and `bootreason` is `watchdog,apc,early`. A forced power+vol-down reset wipes DRAM and the log with it. The initrd can put the phone in fastboot itself by writing `bootonce-bootloader` into `misc` (the BCB) — no cold boots needed between tests.
+
+### 021 — Android container: namespaces, /dev nodes, vendor partition and vendor_dlkm modules (2026-10-15)
+**Measured on device**, all from real error messages (see `milestone.txt` milestone 8):
+1. **Namespaces.** `lxc-start` fails with "Invalid argument - Failed to clone a new set of namespaces". `unshare` per namespace shows this kernel can clone mnt/uts/net/pid/cgroup/time but **not ipc or user** — `/proc/self/ns` has no `ipc` or `user` entry, because `CONFIG_IPC_NS` needs `SYSVIPC` and both it and `USER_NS` are KMI poison on Tensor (LuneOS measured 203/203 vendor modules failing with them on). LXC clones ipc by default. **Fix:** `lxc.namespace.clone = mnt pid uts net`. Android uses binder, not SysV IPC. `lxc.namespace.keep = ipc` does *not* work.
+2. **No `/dev` nodes.** With `lxc.autodev = 0` over a bare tmpfs `/dev`, LXC cannot set up init's stdio: "Can't open /dev/null", then init dies on SIGHUP. **Fix:** bind `/dev/null`, `zero`, `full`, `random`, `urandom` in.
+3. **The phone's vendor partition was never mounted.** Android init reaches second stage and aborts: "Failed to read /vendor/etc/selinux/plat_sepolicy_vers.txt" → `SelinuxGetVendorAndroidVersion` → `InitFatalReboot`. The initrd's `parse-android-dynparts` *does* map `/dev/mapper/vendor_a` etc., but nothing mounts it; the container's `/vendor` held only Droidian's thin overlay. **Fix:** mount `vendor_a` at the container rootfs `/vendor`.
+4. **The second-stage modules were never loaded.** `vendor_boot` carries 203 modules (the initrd loads those, DECISIONS 020); **`vendor_dlkm` carries ~318 more**, including `mali_kbase.ko` and the Exynos display drivers, which Android's own init normally loads from `/vendor/lib/modules`. Without them there is no GPU: no `/dev/mali0`, empty `/dev/dri`, `gpu_probe` SIGSEGVs and the composer HAL crash-loops. Loading them in passes gets **203 → 312** modules and `mali 1c500000.mali: Probed as mali0`, with `/dev/mali0` and `/dev/dri/{card0,renderD128}` appearing.
+
+**Decision:** 3 and 4 go in `rootfs/overlay/usr/local/sbin/lumen-android-prepare` + `lumen-android-prepare.service` (ordered `Before=lxc@android.service`); 1 and 2 are appended to the container config by `scripts/make-rootfs.sh`.
+
+**And: `lxc@android` ships DISABLED.** Android init reboots the *host* when a HAL fails fatally ("InitFatalReboot" → "Reboot ending, jumping to kernel"). While graphics is broken that resets the phone, and the fallback boot (stock `boot` + our `userdata`) lands in Android recovery — an unusable image and several lost debugging cycles. Dropping `sys_boot` from the container did **not** reliably prevent it. So Lumen boots without the container and it is started by hand:
+
+    sudo /usr/local/sbin/lumen-android-prepare && sudo lxc-start -n android
+
+Re-enable it once the composer HAL stops crashing.
+
+**Open:** with the GPU modules loaded and `/dev/mali0` present, starting the container still reset the phone (2026-10-15 02:35). Unproven whether that is a panic in a freshly loaded vendor module or init finding another reboot path; `/sys/fs/pstore` was empty afterwards because later `adb reboot bootloader` calls overwrote the reason. Next time, read pstore *before* any other reboot.

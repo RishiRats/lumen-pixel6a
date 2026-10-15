@@ -1,0 +1,14 @@
+[Unit]
+Description=Lumen: mount the phone's vendor partition and load vendor_dlkm modules
+Documentation=file:///usr/local/sbin/lumen-android-prepare
+After=local-fs.target
+Before=lxc@android.service
+ConditionPathExists=/dev/mapper/vendor_dlkm_a
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/lumen-android-prepare
+
+[Install]
+WantedBy=multi-user.target

@@ -7,7 +7,8 @@
 #   3. authorize an SSH public key for the `droidian` user
 #   4. stage the Droidian devtools bundle (openssh-server, ...), installed on
 #      first boot through systemd's offline update (/system-update)
-#   5. copy rootfs/overlay/ in: lumen-usb-net (NCM USB networking), and mask
+#   5. copy rootfs/overlay/ in: lumen-usb-net (NCM USB networking),
+#      lumen-android-prepare (vendor partition + vendor_dlkm modules), and mask
 #      Droidian's RNDIS-only usb-tethering
 #
 # Usage: scripts/make-rootfs.sh <out rootfs.img> [ssh pubkey]
@@ -59,7 +60,50 @@ echo "5/5 Lumen overlay"
 done
 ln -sf /etc/systemd/system/lumen-usb-net.service \
     "$mnt/etc/systemd/system/multi-user.target.wants/lumen-usb-net.service"
+ln -sf /etc/systemd/system/lumen-android-prepare.service \
+    "$mnt/etc/systemd/system/multi-user.target.wants/lumen-android-prepare.service"
 ln -sf /dev/null "$mnt/etc/systemd/system/usb-tethering.service"
+
+echo "6/7 Android container config (measured fixes, see DECISIONS 021)"
+cfg=$mnt/var/lib/lxc/android/config
+[[ -f "$cfg" ]] || die "no $cfg in the rootfs"
+if ! grep -q "Lumen:" "$cfg"; then
+    cat >> "$cfg" <<'LXCCFG'
+
+# ---- Lumen fixes, all measured on bluejay 2026-10-15 (DECISIONS 021) --------
+# Lumen: this kernel has no IPC_NS and no USER_NS. CONFIG_IPC_NS needs SYSVIPC,
+# and both SYSVIPC and USER_NS are KMI poison on Tensor: enabling them shifts
+# core struct CRCs and then no stock vendor module loads at all. LXC clones ipc
+# by default, which fails with "Invalid argument - Failed to clone a new set of
+# namespaces", so name the namespaces explicitly. Android uses binder, not
+# SysV IPC, so nothing is lost. (lxc.namespace.keep did NOT work; this does.)
+lxc.namespace.clone = mnt pid uts net
+
+# Lumen: lxc.autodev = 0 over a bare tmpfs /dev leaves no device nodes, so LXC
+# cannot set up init's stdio -- "Can't open /dev/null", then init dies on
+# SIGHUP. Bind the host nodes in.
+lxc.mount.entry = /dev/null dev/null none bind,create=file 0 0
+lxc.mount.entry = /dev/zero dev/zero none bind,create=file 0 0
+lxc.mount.entry = /dev/full dev/full none bind,create=file,optional 0 0
+lxc.mount.entry = /dev/random dev/random none bind,create=file,optional 0 0
+lxc.mount.entry = /dev/urandom dev/urandom none bind,create=file,optional 0 0
+
+# Lumen: Android init reboots the HOST when a HAL fails fatally (InitFatalReboot
+# -> "Reboot ending, jumping to kernel"), which cost several debugging sessions
+# while graphics is broken. Dropping sys_boot makes that reboot(2) fail instead.
+# NOTE: observed 2026-10-15 that this alone did not stop every reset, so keep
+# lxc@android disabled until the graphics stack is understood.
+lxc.cap.drop = mac_admin mac_override sys_boot
+LXCCFG
+fi
+
+echo "7/7 keep the Android container OFF by default"
+# Starting the container at boot while the composer HAL crash-loops resets the
+# phone, and the fallback boot (stock boot partition + our userdata) lands in
+# recovery -- i.e. an unusable image. Until graphics works, Lumen boots without
+# it and the container is started by hand:
+#     sudo /usr/local/sbin/lumen-android-prepare && sudo lxc-start -n android
+rm -f "$mnt/etc/systemd/system/multi-user.target.wants/lxc@android.service"
 
 sync
 cleanup; trap - EXIT
