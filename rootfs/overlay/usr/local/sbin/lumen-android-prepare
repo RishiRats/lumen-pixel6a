@@ -82,4 +82,39 @@ while [ "$pass" -lt 10 ]; do
     log "module pass $pass loaded $got (total $(wc -l < /proc/modules))"
     [ "$got" -eq 0 ] && break
 done
+# --- 3. bionic for libhybris ------------------------------------------------
+# apexd never activates com.android.runtime on this port, so /apex has only
+# conscrypt/i18n and every libhybris client dies with "library libc.so not
+# found" (that is what kills test_hwcomposer and anything EGL). The apex is just
+# a zip holding an ext4 image, so extract it once and loop-mount it, then point
+# hybris at it with HYBRIS_LD_LIBRARY_PATH.
+APEX=/android/system/apex/com.android.runtime.apex
+PAYLOAD=/var/lumen/runtime-payload.img
+APEXDIR=/var/lumen/apex-runtime
+if [ -f "$APEX" ]; then
+    mkdir -p "$APEXDIR" "$(dirname "$PAYLOAD")"
+    if [ ! -s "$PAYLOAD" ]; then
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -p "$APEX" apex_payload.img > "$PAYLOAD" 2>/dev/null
+        else
+            python3 - "$APEX" "$PAYLOAD" <<'PYX'
+import shutil, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z, open(sys.argv[2], "wb") as out:
+    shutil.copyfileobj(z.open("apex_payload.img"), out)
+PYX
+        fi
+    fi
+    mountpoint -q "$APEXDIR" || mount -o ro,loop "$PAYLOAD" "$APEXDIR" 2>/dev/null
+    if [ -e "$APEXDIR/lib64/bionic/libc.so" ]; then
+        mkdir -p /etc/environment.d
+        cat > /etc/environment.d/90-lumen-hybris.conf <<ENVEOF
+# written by lumen-android-prepare: where libhybris finds Android's bionic
+HYBRIS_LD_LIBRARY_PATH=$APEXDIR/lib64/bionic:/android/system/lib64:/vendor/lib64:/odm/lib64:/android/system/lib64/vndk-sp
+ENVEOF
+        log "bionic at $APEXDIR/lib64/bionic (HYBRIS_LD_LIBRARY_PATH written)"
+    else
+        log "WARNING: no bionic in $APEXDIR after mounting the apex payload"
+    fi
+fi
+
 log "modules $before -> $(wc -l < /proc/modules), gpu=$([ -e /dev/mali0 ] && echo /dev/mali0 || echo none), dri=$(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
