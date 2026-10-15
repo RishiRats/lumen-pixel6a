@@ -34,10 +34,11 @@
 | nftables default-deny inbound | Network-exposed services | 3 | Planned |
 | Self-hosted Matrix bridges | Third-party access to bridged messages | 4 | Planned |
 | Custom AVB key + dm-verity, relocked bootloader | Tampered boot chain / evil-maid | 6 | Stretch |
-| Lock screen authenticates via PAM; no app content or notification text shown when locked unless user opts in | Shoulder-surfing, access to a locked phone | 5c | Planned |
+| Lock screen authenticates via PAM; no app content or notification text shown when locked unless user opts in | Shoulder-surfing, access to a locked phone | 5c | **Partial** — the shell locks on the power key and checks the account password through PAM (`login` service). The lock screen covers the notification panel's gesture, so notifications are not reachable while locked, but the panel's own content is not yet redacted and there is no opt-in setting. Built without PAM the shell refuses to lock. |
 | Compositor restricts privileged Wayland protocols (screen capture, input injection, global shortcuts, layer-shell) to the shell and approved system components; screen capture via portal with user consent | Apps spying on other apps / keylogging | 5a | Planned |
-| On-screen keyboard runs inside the trusted shell; no network access | Keystroke exfiltration | 5c | Planned |
+| On-screen keyboard runs inside the trusted shell; no network access | Keystroke exfiltration | 5c | **Done (spike)** — the keyboard is part of the shell (`Keyboard.qml`), not a client, so keystrokes never leave the compositor process. It types by synthesising key events on the seat, which means the shell can inject input into any client by construction: that power now exists and must stay inside the shell (DECISIONS 031). |
 | Live-tile D-Bus API: own apps only, per-app access, content length/size limits | Spoofed or malicious tile content | 5d | Planned |
+| Notification server is the shell's own, on the app session bus | Apps spoofing system notifications; notification text reaching other apps | 5c | **Partial** — the shell owns `org.freedesktop.Notifications` (DECISIONS 033), so notifications never pass through a third-party daemon. It does not yet distinguish a system notification from an app's, and the app name it displays is whatever the app claims. |
 
 ## Known weaknesses (be upfront about these)
 1. **Vendor kernel and blobs** — closed, downstream, and eventually unpatched. They set the security ceiling.
@@ -45,8 +46,13 @@
 3. **Matrix bridges break end-to-end encryption at the bridge.** Messages are decrypted and re-encrypted there. Only acceptable if the bridge is self-hosted on infrastructure the user controls.
 4. **Unofficial clients** (bridges) carry a small account-ban risk with Meta and Discord.
 5. **The custom shell is new, unaudited privileged code.** As the compositor and lock screen, a bug in it can expose every app's input and display. Keep it small, review auth and input code carefully, and prefer reusing proven components (PAM, Lomiri's greeter patterns) over writing them.
-6. **Optional Android compatibility (if ever added)** would be the largest attack surface — must stay off by default, sandboxed, and started on demand.
-7. **The Halium container shares the host pid namespace** (`lxc.namespace.clone = mnt uts net`, DECISIONS 022). It is not a sandbox: Android's `init` and every vendor HAL run as root in the host pid namespace, so they can see and signal host processes (including `lumen-shell`), and host processes can see and signal them. This is forced, not chosen — `mali_kbase` NULL-dereferences and oopses the kernel when a GPU client lives in a non-init pid namespace, so a private pid namespace makes the GPU unusable. It also has no ipc or user namespace, because `SYSVIPC` and `USER_NS` are KMI poison on Tensor (DECISIONS 021). Mitigate with what is left: keep `mnt`/`uts`/`net` cloned, drop capabilities the container does not need (`sys_boot` is already dropped), confine it with AppArmor, and treat the container as a hostile-but-necessary root process rather than an isolated one. Revisiting requires building `mali_kbase` from source.
+6. **The lock screen is a spike, not a hardened screen lock.** It authenticates through PAM, but
+   there is no attempt rate-limiting or lockout, no wipe-on-failure, and the screen is only blanked
+   via `bl_power` -- the session underneath keeps running and an attacker with the device and a USB
+   cable still reaches the SSH login and a root shell, which is the real way in while this is a
+   development image. Full-disk encryption (Stage 3) is what actually protects data at rest.
+7. **Optional Android compatibility (if ever added)** would be the largest attack surface — must stay off by default, sandboxed, and started on demand.
+8. **The Halium container shares the host pid namespace** (`lxc.namespace.clone = mnt uts net`, DECISIONS 022). It is not a sandbox: Android's `init` and every vendor HAL run as root in the host pid namespace, so they can see and signal host processes (including `lumen-shell`), and host processes can see and signal them. This is forced, not chosen — `mali_kbase` NULL-dereferences and oopses the kernel when a GPU client lives in a non-init pid namespace, so a private pid namespace makes the GPU unusable. It also has no ipc or user namespace, because `SYSVIPC` and `USER_NS` are KMI poison on Tensor (DECISIONS 021). Mitigate with what is left: keep `mnt`/`uts`/`net` cloned, drop capabilities the container does not need (`sys_boot` is already dropped), confine it with AppArmor, and treat the container as a hostile-but-necessary root process rather than an isolated one. Revisiting requires building `mali_kbase` from source.
 
 ## Rules
 - Any change affecting a control above must update this table.

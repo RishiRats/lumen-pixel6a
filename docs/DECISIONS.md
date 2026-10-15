@@ -589,3 +589,100 @@ Writing a higher limit fixes it immediately:
 `usb/current_max` is read-only (0444); `main-charger/current_max` is the writable one. Worth doing at
 the start of any long session — the panel at full brightness outdraws a 100 mA supply, and the phone
 will flatten while apparently plugged in.
+
+### 030 — Apps need a desktop identity, software buffers and a scaled output (2026-10-15)
+
+**Context.** The shell ran, but no app did. Settings did nothing at all, Epiphany dumped core, and
+the apps that did appear came up in their desktop layout, not their phone one.
+
+**Findings, all measured on device.**
+
+1. `gnome-control-center` exits immediately with *"Running gnome-control-center is only supported
+   under GNOME and Unity"* unless `XDG_CURRENT_DESKTOP` names a desktop. The shell now sets
+   `XDG_CURRENT_DESKTOP=GNOME` (and `XDG_SESSION_TYPE=wayland`) for every app it starts.
+2. **Clients must render into shm, not GL.** The compositor runs on LLVMpipe, which offers no
+   `EGL_WL_bind_wayland_display` and cannot import dmabuf, so a client that renders through GL
+   commits a buffer we cannot read: it connects, never presents a frame, and the shell has nothing to
+   reveal. Mesa's dri2 probe also fails outright on this device (`egl: failed to create dri2
+   screen`), which is what killed Epiphany. Apps get `GSK_RENDERER=cairo`,
+   `LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe`, `WEBKIT_DISABLE_DMABUF_RENDERER=1`,
+   `MOZ_ACCELERATED=0` and `MOZ_ENABLE_WAYLAND=1`.
+3. **The output must advertise scale 2.** The panel is 1080x2400 real pixels; at scale 1 a client is
+   told it has a 1080-wide logical display, which libadwaita reads as a tablet. 1080/2 = 540 dp sits
+   under libadwaita's 600 dp breakpoint, so apps pick their phone layout — this is exactly what Phosh
+   was doing differently. The shell renders at `QT_SCALE_FACTOR=2` and sets the same scale on the
+   `WaylandOutput`, so apps still render at native resolution.
+4. The shell's splash timeout (8 s) expired before a cold GTK app drew, which sent the user home and
+   left the app parked in recents. It is 40 s now. Note that a 25 s Settings launch was **not**
+   rendering: `cc-wwan-panel` blocks on a `org.freedesktop.ModemManager1` D-Bus activation that times
+   out. With that aside, Text Editor is visible ~400 ms after the tap, on software rendering.
+5. The KMS pitch shim is `LD_PRELOAD`ed into the shell and was being inherited by every app; clients
+   have no business with it, so it is removed from their environment.
+
+### 031 — The shell draws its own keyboard, because Qt never wires text-input v3 to its input method (2026-10-15)
+
+**Context.** CLAUDE.md allowed either Qt Virtual Keyboard inside the shell or Squeekboard, if the
+compositor could offer the protocols. Neither worked as shipped.
+
+- **Squeekboard / phosh-osk-stub are out:** they are clients of wlroots' `input-method-v2` +
+  `virtual-keyboard-v1`, which Qt's compositor does not implement. (Only `phosh-osk-stub` is on the
+  image; Squeekboard is not even installed.)
+- **Qt's own path is broken for GTK apps.** Qt implements `zwp_text_input_v3`, but
+  `QWaylandInputMethodControl` — the object `QWaylandQuickItem` and Qt Virtual Keyboard follow — is
+  driven by text-input **v2** only. GTK speaks v3 and nothing else. Measured: the client binds
+  `zwp_text_input_manager_v3`, the compositor sends `enter`, the client sends `enable` + `commit`
+  fourteen times, keyboard focus reaches the surface, the control object exists — and its `enabled`
+  property stays `0`. Qt's compositor only advertises these protocols at all once
+  `TextInputManagerV3`/`TextInputManager` are instantiated in QML; by default a client sees no
+  text-input global and never asks for a keyboard.
+
+**Decision.** The shell owns the keyboard end to end (`shell/spike-qtwayland/Keyboard.qml`):
+
+- **When to show it:** `QWaylandTextInputV3` does emit `surfaceEnabled`/`surfaceDisabled`. None of
+  its symbols are exported from `libQt6WaylandCompositor`, so the object is located by class name and
+  connected through the meta-object (string-based `connect`, `property()` reads). It has no QObject
+  parent — a Qt compositor extension records only its container — so it is found in the seat's
+  `extensions()` list, and Qt creates it lazily on the client's first `get_text_input`, so the lookup
+  retries once a second until it appears.
+- **How to type:** the keyboard synthesises key events on the seat
+  (`sendUnicodeKeyPressEvent`/`sendKeyEvent`), so the client receives ordinary `wl_keyboard` input
+  and none of Qt's input-method plumbing is in the path.
+
+**Consequences.** No dependency on Qt Virtual Keyboard (whose built-in style's SVG assets will not
+even decode without QtSvg), and the keyboard is ours to style in the tile design language. The cost
+is that we get key events, not input-method composition: no preedit, no candidate list, so CJK and
+prediction will need the real text-input path later. Revisit if Qt wires v3 into
+`QWaylandInputMethodControl` upstream.
+
+### 032 — Popups must be left to Qt, and a popup with no item kills the client (2026-10-15)
+
+A client popup with no compositor-side item is never configured, so the client is killed with
+`Error 71 (Protocol error)` on its first commit — and the compositor then follows it with a SIGSEGV.
+GTK's touch text handle (the blue droplet on a text caret) is a popup, so this fired on **every tap
+in a text field** and is what kept closing Text Editor, with two `lumen-shell-spike` core dumps to
+match. `autoCreatePopupItems` on the app's `ShellSurfaceItem` makes Qt create popup items itself;
+creating them by hand *as well* gives one surface two items. The `XdgShell.onPopupCreated` hook is
+kept for logging only. GTK also reports *"Compositor doesn't support moving popups, relying on
+remapping"* — Qt does not implement `xdg_popup.reposition`, so popups are destroyed and recreated as
+they move; that is survivable, but it is why `xdg_popup_destroy` "Not implemented" appears in the log.
+
+### 033 — The shell owns notifications, the status bar and the lock screen (2026-10-15)
+
+**Notifications.** Nothing on the image provided `org.freedesktop.Notifications` — GTK apps logged
+*"The name org.freedesktop.Notifications was not provided by any .service files"* and dropped every
+notification. The shell now owns that name on the app session bus (`shell/spike-qtwayland/shellservices.h`),
+because the shell is the only thing that can draw over an app, and because CLAUDE.md requires tile and
+notification content to come from system sources rather than app-side code. A new notification slides
+down as a banner; the top edge drags down the panel (clock, date, battery, quick actions, the list).
+`transient` hints are shown but not kept, per the spec.
+
+**The status bar and the hole punch.** The 6a's front camera is a hole punch in the middle of the top
+edge, so the top 28 dp is the status bar's: the clock sits left of the camera, power state right of
+it, nothing in the middle, and apps are maximized to the area below it.
+
+**The power key and the lock screen.** The power key reaches nothing else on this image — it never
+reached phoc either, which is why a blanked screen could not be woken under phosh — so the shell
+takes it with an application-wide event filter: press blanks the panel via `bl_power` (brightness
+alone leaves the panel lit) and locks, press again wakes to the lock screen. Unlocking authenticates
+the **account password** through PAM, so the shell stores no secret of its own; built without PAM it
+refuses to lock rather than pretend to. See `docs/SECURITY.md`.
