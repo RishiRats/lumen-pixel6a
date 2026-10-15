@@ -275,7 +275,15 @@ Three defects, each found from a real error message:
    Fix (manual for now): mount /dev/mapper/vendor_a at
    /var/lib/lxc/android/rootfs/vendor before starting the container.
 
-TO MAKE PERMANENT (all three are currently on-device edits):
+TO MAKE PERMANENT — **DONE 2026-10-15 02:40**, all of it is in the build now
+(DECISIONS 021, commit "feat(rootfs): bake in the measured Android-container
+fixes"): lumen-android-prepare + its service mount vendor_a and load the ~318
+vendor_dlkm modules before lxc@android; make-rootfs.sh appends the namespace,
+/dev-node and sys_boot lines to the container config; and lxc@android now ships
+DISABLED, because Android init reboots the host on a fatal HAL error and that
+leaves the phone in Android recovery. Start it by hand with:
+    sudo /usr/local/sbin/lumen-android-prepare && sudo lxc-start -n android
+Original notes, kept for context:
   * container config lines 1 and 2 -> into the rootfs overlay in
     scripts/make-rootfs.sh so a rebuilt image carries them.
   * vendor mount -> properly it belongs in the initrd (it already dmsetups super)
