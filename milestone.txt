@@ -393,3 +393,55 @@ RULES THIS CONFIRMS:
   other reboot. It is the only log that survived these resets (ramoops did not).
 * The rescue shell + lumen-telnet.py + BCB is the recovery path for a rootfs that
   will not boot: fsck it, mount it, fix it, reboot, all without flashing anything.
+
+
+================================================================================
+MILESTONE 9 — the Lumen shell renders on the phone's own panel (2026-10-15 05:30)
+================================================================================
+Qt tile-UI shell built ON the phone (8 Tensor cores, 6.7 s) and displayed through
+Qt -> DRM/KMS -> exynos-drm, with **no Android container, no libhybris and no
+hwcomposer**. Photographed on the panel: our accent colour filling 1080x2400.
+
+    qt.qpa.eglfs.kms: Adding FB, size 1080x2400, DRM format 0x34325258, stride 4352
+    qt.qpa.eglfs.kms: Setting mode for screen DSI1
+    plane-0  crtc=exynos-crtc-0  fb=194  format=XR24  pitch[0]=4352
+
+How (scripts/../shell/spike-qtwayland/run-on-phone.sh carries all of this):
+* Debian packages: qt6-base-dev qt6-declarative-dev qt6-wayland-dev + build tools,
+  installed over a NAT'd USB link (laptop shares wlp6s0 to 10.15.19.0/24).
+* __EGL_VENDOR_LIBRARY_FILENAMES must pin Mesa. Droidian ships two glvnd EGL
+  vendors and libhybris sorts first; through hybris Qt tries to load Android's
+  bionic, prints "library libc.so not found" and SEGFAULTS when the container is
+  down. Pinning 50_mesa.json fixes it (then GL is LLVMpipe, software).
+* QT_WAYLAND_HARDWARE_INTEGRATION=shm-emulation-server. main.cpp defaults to
+  linux-dmabuf-unstable-v1, which LLVMpipe cannot provide -> segfault.
+* QT_QPA_EGLFS_HIDECURSOR=1 (else "Failed to move cursor on screen DSI1: -14").
+
+WHAT DOES NOT WORK YET, and why it matters architecturally
+The image appears for a moment, is skewed, and the panel then blanks. dmesg:
+    [drm] exynos_crtc_atomic_check: plane-less update is detected, mask=0x00000000
+Google's downstream DPU driver expects a display stack that keeps submitting
+atomic commits WITH planes -- which is exactly what hwcomposer does. A one-shot
+KMS client paints once and the panel drops. Proven not to be a Qt bug: libdrm's
+own `modetest` behaves identically (flash, then off), and `modetest -v` never
+completes a page flip (no freq: lines), consistent with the command-mode DSI
+panel's TE handshake not being driven.
+
+The skew is a second, smaller issue: GBM pads the 1080 px width to 1088
+(pitch 4352 = 1088*4) while the visible line is 1080, so each row drifts 8 px.
+Qt and the kernel agree on 4352, so if the DPU scans at width*4 the rows shear.
+
+CONCLUSION (answers "why aren't we doing hwcomposer/container/libhybris?")
+We are -- they remain the product path (DECISIONS 001 and the CLAUDE.md stack
+table). Tonight's direct-DRM route was a deliberate shortcut to get the UI on the
+panel while the Android graphics stack is still broken, and it is genuinely useful
+for shell development. But it cannot be the shipping path: GPU acceleration needs
+the Mali blob through libhybris (mali_kbase is the Android driver; Panfrost would
+need a kernel driver we do not have), and the DPU wants hwcomposer-style
+continuous commits to keep the panel alive. LLVMpipe at 1080x2400 is a demo, not a
+phone.
+
+Next, in order: (1) make the Android container start without resetting the phone,
+(2) hwcomposer HAL up, (3) point Qt at it (Sailfish/AsteroidOS do this with a
+hwcomposer QPA plugin; Qt 6 has no upstream one, so expect work here), and keep
+run-on-phone.sh as the no-container fallback for UI iteration.
