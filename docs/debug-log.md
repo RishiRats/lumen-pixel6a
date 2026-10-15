@@ -232,3 +232,34 @@ restart loop every ~5 s. Both because our `vendor_a` mount hid Droidian's `/usr/
 - **The phone discharges while plugged in** until
   `echo 1500000 > /sys/class/power_supply/main-charger/current_max` (−386 mA becomes +970 mA).
   Nothing negotiates USB-PD without Android's Type-C HAL. `usb/current_max` is read-only.
+
+## 2026-10-15 (later) — shell + apps: the traps worth remembering
+- **A client that never presents a frame is usually rendering through GL.** On LLVMpipe the
+  compositor has no `EGL_WL_bind_wayland_display` and no dmabuf import, so the buffer is unreadable:
+  the client connects, commits nothing we can show, and the shell has nothing to reveal. Check with
+  `WAYLAND_DEBUG=1` on the client — no `wl_surface.attach` loop means buffers, not input. Fix is
+  `GSK_RENDERER=cairo` / `LIBGL_ALWAYS_SOFTWARE=1`, not compositor code.
+- **"The app doesn't react to touch" may mean the app isn't the foreground one.** Only
+  `index === comp.current` is visible in the shell, so a client launched from a shell prompt gets no
+  input at all. Launch through the shell (`LUMEN_SPIKE_LAUNCH=<desktop id>`) before concluding
+  anything about input. That mistake cost a round of wrong diagnosis today.
+- **Seat capabilities are not delivery.** `wl_seat.capabilities(7)` and a bound `wl_touch` prove
+  nothing; grep the client's trace for `wl_touch.down` before believing touch works.
+- **A popup with no compositor item kills the client** (`Error 71`), and the compositor segfaults
+  after it. `autoCreatePopupItems` on the app's item is all that is needed — do not also create the
+  item by hand.
+- **Qt's compositor hides its extensions from `findChildren`.** A `QWaylandCompositorExtension` has
+  no QObject parent; it records only its container, so look in `container->extensions()`. Same for
+  anything created lazily per client (the text input appears on the first `get_text_input`).
+- **Qt ships headers for classes it does not export.** `QWaylandInputMethodControl` and
+  `QWaylandTextInputV3` both fail to link; reach them through the meta-object (string-based
+  `connect`, `property()`), which needs no symbols.
+- **`layer` is a FINAL property of `Item`** and `transient` is a reserved word in QML's parser.
+  Both produce errors that do not name the cause ("Property value set multiple times" came from a
+  second root `Component.onCompleted`, also worth knowing).
+- **A QML compile error means the old binary is still running.** `cmake --build` fails but the
+  previously built shell starts fine, so the phone looks like it ignored your change. Check for
+  `Linking CXX executable` before testing behaviour.
+- **The shell is a systemd service now:** `systemctl restart lumen-shell` after installing a build,
+  and read it with `journalctl -u lumen-shell -f`. `/tmp/shell.log` only exists for manual runs via
+  `run-shell.sh`.

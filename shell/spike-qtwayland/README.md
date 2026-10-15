@@ -64,10 +64,27 @@ Fedora's Qt otherwise logs to the journal).
   and back/start buttons. That's the "simplest path to window animations" claim in DECISIONS 008
   holding up.
 
+## On the phone (as of 2026-10-15)
+
+The shell runs as the phone's session: `lumen-shell.service`, installed by
+`scripts/install-shell-service.sh`, binary at `/opt/lumen-shell`, and the phone boots into it from
+the power button. phosh is masked -- two compositors fight over DRM master.
+
+Dev loop on device: edit here, `scp` to `/home/droidian/lumen-shell/`, `cmake --build build -j8`,
+`install -m755 build/lumen-shell-spike /opt/lumen-shell/`, `systemctl restart lumen-shell`, and read
+it with `journalctl -u lumen-shell -f`. `run-shell.sh` still works for a manual run (logs to
+`/tmp/shell.log`); stop the service first.
+
+Working on device: display, touch in apps, app launch (~400 ms), phone app layouts, notification
+banner + panel, status bar clear of the hole-punch camera, our own keyboard, PAM lock screen, power
+key. Not working: Firefox takes neither touch nor keyboard, Settings waits ~25 s on a ModemManager
+D-Bus activation, pulseaudio crash-loops, many app icons fail to load, GPU is llvmpipe, and apps are
+not resized when the keyboard covers them. See `docs/DECISIONS.md` 030-033.
+
 ## Not tested yet
 
 - The libhybris/hwcomposer GPU path (Qt 6 needs a hwcomposer QPA plugin; Sailfish's is Qt 5).
 - Back gesture behaviour per app: Alt+Left works in libadwaita navigation views and browsers, but
   apps with no back concept ignore it, and there's no "back at root closes the app" yet.
-- Touch input, the on-screen keyboard (text-input-v3 / input-method), and multiple windows or popups per app.
+- Multiple windows per app. (Touch, popups and the on-screen keyboard are done -- DECISIONS 031-032.)
 - Mir comparison.
