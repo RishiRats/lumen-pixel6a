@@ -58,22 +58,35 @@ Item {
             }
         }
 
-        // Wi-Fi: four bars, filled to the link quality. Dimmed bars show the
-        // radio is associated but weak, nothing at all means not connected.
-        Row {
+        // Wi-Fi: the fan of arcs, not ascending bars -- bars read as cellular
+        // signal. Arcs light up with the link quality; a dim arc means the
+        // radio is associated but weak.
+        Canvas {
+            id: wifiIcon
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 1.5
+            width: 17; height: 13
             visible: bar.wifi
-            Repeater {
-                model: 4
-                Rectangle {
-                    width: 2.5
-                    height: 4 + index * 2.5
-                    anchors.verticalCenter: parent.verticalCenter
-                    anchors.verticalCenterOffset: (10 - height) / 2
-                    color: "white"
-                    opacity: bar.wifiSignal >= (index + 1) * 20 ? 1 : 0.28
+            property int level: bar.wifiSignal
+            onLevelChanged: requestPaint()
+            onPaint: {
+                const ctx = getContext("2d")
+                ctx.reset()
+                const cx = width / 2
+                const cy = height - 1.5
+                ctx.strokeStyle = "white"
+                ctx.lineWidth = 1.7
+                ctx.lineCap = "round"
+                for (let i = 0; i < 3; ++i) {
+                    ctx.globalAlpha = level >= (i + 1) * 25 ? 1 : 0.25
+                    ctx.beginPath()
+                    ctx.arc(cx, cy, 3.6 + i * 3.6, Math.PI * 1.25, Math.PI * 1.75)
+                    ctx.stroke()
                 }
+                ctx.globalAlpha = 1
+                ctx.fillStyle = "white"
+                ctx.beginPath()
+                ctx.arc(cx, cy, 1.3, 0, Math.PI * 2)
+                ctx.fill()
             }
         }
 
