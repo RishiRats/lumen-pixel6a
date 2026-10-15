@@ -364,3 +364,24 @@ container, so the pieces exist. Three layers came off before the real blocker:
 
    The honest routes from here are a device-specific library set (what a Droidian port ships), or
    namespace-aware loading in libhybris. Not an ordering tweak.
+
+## 2026-10-15 (night) — the phone stands on its own, with one manual step
+After the boot flash, two things decided whether the phone was usable without a laptop:
+
+- **The boot slot.** `fastboot flash boot` clears the slot's successful flag, and Lumen never ran
+  Android's `bootctl mark-boot-successful`, so the bootloader counted down the retries and dropped to
+  fastboot (seen at `slot-retry-count:a = 1`). On gs101 the slot state is **not** a
+  `bootloader_control` struct in `misc` -- offset 2048 holds something else entirely and the "BACB"
+  magic appears nowhere in misc, metadata, devinfo or vbmeta -- so do not go looking for bytes to
+  patch. Use Android's own tool through the container:
+  `lxc-attach -n android -- /system/bin/bootctl mark-boot-successful`, and
+  `... is-slot-marked-successful 0` to check (exit 0 = good). Slot a currently reports good, and the
+  phone now reboots straight back into the shell in ~36 s.
+- **The Android container still cannot start at boot**, even late. A unit ordered
+  `After=lumen-shell.service` with an 8 s delay made the phone reboot itself about 45 s into two
+  consecutive boots; only the third boot survived. That is DECISIONS 025 again, and a late start does
+  not dodge it. The unit is kept in `scripts/lumen-android.service` but left **disabled**; Wi-Fi,
+  Bluetooth and camera HALs need `sudo lumen-session container` after each boot.
+
+So: the phone boots to the shell by itself, with the charger limit applied by `lumen-charge.service`,
+and one command brings up the radios.

@@ -1,0 +1,37 @@
+# Start the Android container after the session is up.
+#
+# NOT ENABLED, and do not enable it: tested on 2026-10-15 and the phone
+# rebooted itself about 45 s into two consecutive boots -- the same failure as
+# DECISIONS 025, which a late start does not avoid. Only the third boot stuck.
+# Start the container by hand instead:  sudo lumen-session container
+# Kept here because the unit is still the right shape if the underlying HAL
+# failure is ever fixed, and because it documents the boot-slot confirmation.
+#
+# Wi-Fi, Bluetooth and the camera HALs live in the container, so without it the
+# phone has no radios at all unless someone SSHes in. It is deliberately NOT
+# Droidian's lxc@android at boot: starting the container that early once left
+# the phone rebooting into recovery (DECISIONS 025). Starting it late, after
+# the shell owns the display, is what we have been doing by hand all session.
+#
+# It also marks the boot slot good through Android's own boot_control HAL,
+# which is what Android does on every successful boot. Without it the
+# bootloader counts down the slot's retries and eventually drops to fastboot --
+# which is exactly what stranded the phone after the first flash.
+[Unit]
+Description=Lumen: Android container (radios) and boot-slot confirmation
+After=lumen-shell.service network.target
+Wants=lumen-shell.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Give the shell a moment to have the display and input settled.
+ExecStartPre=/bin/sleep 8
+ExecStart=/usr/local/sbin/lumen-android-prepare
+ExecStart=/usr/bin/lxc-start -n android -d
+ExecStartPost=/bin/sleep 12
+# Tell the bootloader this boot was good (idempotent; needs the container).
+ExecStartPost=-/usr/bin/lxc-attach -n android -- /system/bin/bootctl mark-boot-successful
+
+[Install]
+WantedBy=multi-user.target
