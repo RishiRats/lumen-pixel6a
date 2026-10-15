@@ -14,7 +14,7 @@ pref("general.useragent.override", "Mozilla/5.0 (Android 14; Mobile; rv:140.0) G
 // Bigger than a desktop: the panel is 540 logical px wide, so Firefox's own
 // UI and page text are both scaled up (2.5 device px per CSS px on top of the
 // output's scale 2, plus page zoom).
-pref("layout.css.devPixelsPerPx", "2.5");
-pref("zoom.defaultPercent", 130);
+pref("layout.css.devPixelsPerPx", "3.05");
+pref("zoom.defaultPercent", 150);
 pref("gfx.webrender.software", true);   // no GPU for clients yet (llvmpipe)
 pref("browser.sessionstore.resume_from_crash", false);
