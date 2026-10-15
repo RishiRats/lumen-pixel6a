@@ -557,6 +557,24 @@ panel-stage configuration, and a clean boot clears it. The lesson is the one 028
 measure the stage before theorising about it; every model fitted to photographed colours was
 describing a stale state rather than a transform.
 
+**The real root cause of the whole colour saga: wlroots programs a gamma LUT.** With phoc running,
+the DQE dump shows `regamma on` while every other block is off — wlroots sets a `GAMMA_LUT`, the DPU
+applies it in its regamma block, and gets it wrong. Our Qt shell never touches gamma, which is why it
+renders correctly. **And regamma stays enabled in hardware after phoc exits**, so a shell started
+after a phosh session inherits the corruption. That is why the bug appeared to come and go for no
+reason, why a cold boot was clean, and why every model fitted to one session's photographs died in
+the next — they were describing poisoned state, not a transform.
+
+It also retro-explains the "DQE is eliminated" result in 027: at that moment every block really was
+off, so `force_disabled` had nothing to disable. The measurement was right; the state it was taken in
+was not.
+
+**Mitigation, both ways round:** `run-on-phone.sh` writes `Y` to
+`/sys/kernel/debug/dri/0/crtc-0/dqe/force_disabled` before starting the shell (so a previous phoc run
+cannot poison us), and a `phosh.service` drop-in does the same via `ExecStartPost` (so phosh itself
+renders correctly). The proper fix is to stop wlroots setting gamma at all — a phoc/wlroots patch, or
+disabling the gsd colour plugin — rather than leaning on a debugfs toggle.
+
 **Charging: the phone discharges on USB unless the limit is raised.** Nothing on Lumen negotiates
 USB-PD, because that is Android's Type-C power HAL, so the charger sits at the USB default:
 
