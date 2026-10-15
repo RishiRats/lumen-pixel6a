@@ -289,3 +289,44 @@ NEXT: libhybris is installed on the Debian side with eglplatform_hwcomposer.so a
 path on Tensor/Mali-G78 — the open question in DECISIONS 008 and the main risk for
 Stage 5a. No Halium-family port has done big-Valhall before (per the LuneOS README),
 so expect to need the Mali patches Droidian/FuriLabs carry.
+
+
+--------------------------------------------------------------------------------
+GRAPHICS: first probe of the hybris/GPU path (2026-10-15 02:38) — NOT working yet
+--------------------------------------------------------------------------------
+Ran /usr/bin/test_hwcomposer with the container up. It fails, and we now know why:
+
+* `test_hwcomposer` dies with `library "libc.so" not found` -> segfault. Android 10+
+  keeps bionic in APEX, but **/apex/com.android.runtime is not mounted** (only
+  conscrypt, i18n, ... are) and there are **no droid/hybris /etc/ld.so.conf.d
+  entries**, so libhybris has no linker path to Android's libc.
+  /system/lib64/libc.so does exist, so this is a linker-path problem, not a
+  missing library.
+* The composer HAL is never registered: `lshal` shows only
+  android.hidl.allocator@1.0::IAllocator/ashmem. The binary IS present
+  (/vendor/bin/hw/android.hardware.graphics.composer@2.4-service) and init does
+  start it, but it crashes inside the Android linker
+  (`linker64 __dl__ZN6soinfo17call_constructorsEv`, recursive frames, tombstones
+  written to /android/data/tombstones) and init SIGKILLs it, then fails
+  `restart surfaceflinger` (no surfaceflinger in a Halium container — expected).
+* **The GPU driver is not loaded at all.** No mali/kbase in /proc/modules, no
+  mali*.ko anywhere in the loaded module set, /dev/mali* absent and /dev/dri EMPTY.
+  The vendor init service `gpu_probe` SIGSEGVs.
+* The DISPLAY side is up though: /sys/class/drm has card0, card0-DSI-1 (the panel)
+  card0-Writeback-1 and renderD128, from the built-in exynos_drm.
+
+Leading theory for next session, in order:
+1. mali_kbase.ko lives in **vendor_dlkm**, not vendor_boot. /dev/mapper/vendor_dlkm_a
+   is mapped by the initrd's parse-android-dynparts but never mounted, so those
+   modules are never loaded. Mount it and load /vendor/lib/modules (Android's init
+   normally does this) — then /dev/mali0 and /dev/dri nodes should appear.
+2. Give libhybris its linker paths: mount /apex/com.android.runtime (apexd inside
+   the container should populate /apex; check why only some apexes appear) and/or
+   add the droid ld.so.conf.d entries Droidian ships.
+3. Re-run test_hwcomposer. Note that /dev/dri being empty while /sys/class/drm is
+   populated also wants explaining — with CONFIG_DEVTMPFS the nodes should exist.
+
+Context from the LuneOS bluejay README: "Bringing up libhybris on Tensor/Mali-G78 is
+unexplored territory - no Halium-family port exists on any big-Valhall GPU", and it
+expects the Mali patches Droidian/FuriLabs carry (libhybris PRs #543/#575, #594,
+#601). So treat this as research, not a bug hunt, and budget accordingly.
