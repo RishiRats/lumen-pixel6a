@@ -542,3 +542,32 @@ already bypassed.
 `DRM_CLIENT_CAP_WRITEBACK_CONNECTORS` (which is why `modetest` never lists it), and it accepts only
 `RA24` and `NV12` here — committing an XR24 destination fails with a bare `EINVAL` and no kernel
 message.
+
+### 029 — Colour is fixed, and charging needed the input limit raised by hand (2026-10-15)
+**The colour defect is gone, and the fix is nothing new.** With the three fixes of DECISIONS 027
+(atomic modesetting, decon hibernation off, and the shim's framebuffer width + BA24 fourcc), a
+**cold boot straight into the shell renders correctly**: black background, white text, and the
+`#0050ef` accent blue. Verified on a fresh boot with no writeback or test tool run beforehand.
+
+So the "mixed colours are wrong" behaviour that survived five hypotheses was **transient hardware
+state**, left behind by the legacy `SETCRTC`/`SETPLANE` programming the diagnostic tools had been
+doing all session — not a property of the pipeline. DECISIONS 028's writeback measurement was what
+made that conclusion safe: it proved the composition was byte-perfect, so the fault had to be in the
+panel-stage configuration, and a clean boot clears it. The lesson is the one 028 already states —
+measure the stage before theorising about it; every model fitted to photographed colours was
+describing a stale state rather than a transform.
+
+**Charging: the phone discharges on USB unless the limit is raised.** Nothing on Lumen negotiates
+USB-PD, because that is Android's Type-C power HAL, so the charger sits at the USB default:
+
+    /sys/class/power_supply/main-charger/current_max = 100000   (100 mA)
+    battery current_now = -386250 uA, status "Not charging"     (panel at brightness 4095)
+
+Writing a higher limit fixes it immediately:
+
+    echo 1500000 > /sys/class/power_supply/main-charger/current_max
+    -> current_now = +970937 uA, status "Charging"   (+603750 uA with phosh running)
+
+`usb/current_max` is read-only (0444); `main-charger/current_max` is the writable one. Worth doing at
+the start of any long session — the panel at full brightness outdraws a 100 mA supply, and the phone
+will flatten while apparently plugged in.

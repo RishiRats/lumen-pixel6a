@@ -47,7 +47,14 @@
 #       blue and red cyan (all five solid colours matched that rule). With BA24
 #       black is black and white is white.
 #
-# STILL OPEN: the blue accent (#0050ef) renders GREEN. The pixels Qt writes are
+# COLOUR IS FIXED, and the fix is just the three things above. Verified from a
+# cold boot with nothing else run first: black background, white text, and the
+# #0050ef accent renders blue. The earlier "mixed colours come out wrong" was
+# transient hardware state left by the legacy SETCRTC/SETPLANE poking of the
+# diagnostic tools, not a property of the pipeline -- the writeback capture had
+# already proved the composition was byte-perfect (DECISIONS 028).
+#
+# HISTORICAL NOTE, kept because it cost a day: the blue accent (#0050ef) rendered The pixels Qt writes are
 # ordinary XRGB8888 -- read back out of its own scanout buffer, the tile pixel
 # is b0=ef b1=50 b2=00 b3=ff -- and tools-drm-solid.c writing the identical
 # layout with the identical declared format, pitch, size and modifier=0 renders
