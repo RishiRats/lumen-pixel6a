@@ -278,3 +278,55 @@ what Droidian's own phoc does on DRM-capable ports; the open defect there is the
 `exynos_crtc_atomic_check: plane-less update is detected` blanking, which `modetest` reproduces. Fix
 the DRM/KMS path rather than the hybris composer path, and keep the Android container for the
 non-graphics HALs.
+
+### 025 — The container stays off at boot via a STUB unit, and Android's udev rules are required (2026-10-15)
+Three things learned while bringing up Droidian's own Phosh as the Stage 2 bring-up shell.
+
+**1. `lxc@android` must be a stub, not masked and not enabled.** DECISIONS 021 masked it. That is too
+much: six units `Require=` it — `android-service@*` (which `phosh` `BindsTo=`), `android_boot_completed`,
+`droidian-lmk-disable`, `droidian-wcnss-enable`, `droidian_boot_completed`, `mtp-configfs@rndis` — so
+masking makes phosh unstartable. Unmasking is worse: those units pull the container **at boot**, a HAL
+fails fatally, Android init reboots the host, and because our `boot` partition is stock the fallback
+lands in Android recovery. Measured the hard way: unmasking produced a reboot-to-recovery loop, one
+`fastboot boot` per attempt, until `lxc@android` was re-masked inside the ~20 s window after SSH came up.
+Resetting the dependency with an empty `Requires=` in a drop-in did **not** work (packaged instance
+drop-ins sort later and win). **Decision:** ship a no-op stub unit
+(`rootfs/overlay/etc/systemd/system/lxc@android.service`, `ExecStart=/bin/true`, enabled) that shadows
+Droidian's and satisfies every dependent without starting anything — the approach in Droidian's own
+porting guide. The container is still started by hand after `lumen-android-prepare`.
+
+**2. Android's ueventd udev rules are not optional.** Phosh and our shell run as the unprivileged
+`droidian` user, so `/dev` needs the ownership and modes Android's `ueventd` applies — notably
+`mali0 system system 0666`. Generating them from
+`$ROOTFS/{system/etc,vendor/etc}/ueventd*.rc` (Droidian's porting guide does this by hand) took the
+container from **19 services running to 77**. `lumen-android-prepare` now generates
+`/etc/udev/rules.d/70-lumen-android.rules` (166 rules) and re-triggers udev, because only at that
+point is the real vendor mounted. Note the generator emits `KERNEL=="dri/*"`, which udev cannot match
+(KERNEL is a kernel name, not a path); `droidian` is in `video`/`render` so DRM nodes work anyway.
+
+**3. Bind bionic at `/apex/com.android.runtime`, do not rely on `HYBRIS_LD_LIBRARY_PATH`.** apexd never
+activates that apex (DECISIONS 021), and `environment.d` does not reach systemd system units, so
+Droidian's `waitforservice` and `phoc` died with "failed to load bionic libc.so". Bind-mounting the
+extracted payload at the path hybris searches by default fixes every client with no environment at
+all (`getprop ro.hardware` → `bluejay` with the variable unset). The variable is still set
+system-wide via `/etc/systemd/system.conf.d/10-lumen-hybris.conf` purely for the vendor-first order
+of DECISIONS 024.
+
+**Where the display stands (updates DECISIONS 008 and 024).** With the above, Droidian's phoc gets
+**much** further than expected — the hybris hwcomposer path genuinely works:
+
+    backend/hwcomposer/hwcomposer2.c:247  width: 1080, height: 2400, refresh: 16666667, dpiX: 428.6
+    backend/hwcomposer/output.c:254       wlr_hwcomposer_add_output 1080x2400 refresh=59999
+    render/egl.c:444                      EGL vendor: Android
+    render/gles2/renderer.c:846-848       OpenGL ES 3.2 v1.r54p1 / ARM / Mali-G78
+    render/gles2/renderer.c:852           EGL_EXT_image_dma_buf_import not supported
+                                          free(): invalid pointer   <- SIGABRT
+
+So the HWC2 composer opens the real panel at the right mode and libhybris EGL gives GLES 3.2 on the
+Mali-G78. phoc then aborts on a heap error in wlroots' GLES2 renderer init, immediately after it
+notes dmabuf import is missing (hybris EGL offers `EGL_HYBRIS_native_buffer2` instead). With
+`WLR_RENDERER=pixman` phoc stays up (`phosh: active`, no crash loop) but logs
+`wlr_renderer_swap_buffers failed` every frame — the hwcomposer output path needs the EGL renderer.
+**Next:** fix/patch the wlroots GLES2 renderer init for hybris EGL (phoc 0.47 here), which is the one
+remaining blocker between us and a lit panel. Note this contradicts 024's guess that the hybris
+composer was a dead end: libhybris's own `test_hwcomposer` SIGBUSes, but phoc's HWC2 backend works.

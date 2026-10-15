@@ -618,3 +618,52 @@ WHAT IS STILL NOT UP (next work, Stage 2)
 
 HOW TO BRING THE CONTAINER UP BY HAND
   sudo /usr/local/sbin/lumen-android-prepare && sudo lxc-start -n android -d
+
+================================================================================
+MILESTONE 11 - THE ANDROID HALs RUN, AND PHOC DRIVES THE REAL PANEL (2026-10-15)
+================================================================================
+Stage 2's first job is done: the Android container is stable and its HALs run.
+
+WHAT FIXED IT (three separate bugs, all committed)
+1. mali_kbase NULL-derefs the kernel when a GPU client lives in a non-init pid
+   namespace (DECISIONS 022). Fix: lxc.namespace.clone = mnt uts net.
+2. Our vendor_a mount hid Droidian's /usr/lib/droid-vendor-overlay, so
+   vndservicemanager lost "LD_PRELOAD=libselinux_stubs.so" and aborted, and the
+   stock rc's "onrestart class_restart main/hal/early_hal" turned that into a
+   whole-system crash loop every ~5 s (DECISIONS 023).
+3. Android's ueventd udev rules were never generated. With them the container
+   goes from 19 to 77 running services (DECISIONS 025).
+
+MEASURED NOW
+  * container RUNNING, 77 services running, 0 kernel oopses, hours of uptime
+  * vndservicemanager, vendor.graphics.allocator-default, vendor.hwcomposer-2-4
+    all "running"; composer@2.1-2.4 + IAllocator registered (lshal/service list)
+  * /dev/mali0 = 0666 system:system, droidian in video/render/input/system
+  * hybris works with NO env var (bionic bind-mounted at /apex/com.android.runtime)
+
+THE DISPLAY IS ONE BUG AWAY
+Droidian's phoc, with its hwcomposer backend, opens the REAL panel:
+    hwcomposer2.c:247  1080x2400, refresh 16666667, dpiX 428.6
+    egl.c:444          EGL vendor: Android
+    renderer.c:846-848 OpenGL ES 3.2 v1.r54p1 / ARM / Mali-G78
+    renderer.c:852     EGL_EXT_image_dma_buf_import not supported
+                       free(): invalid pointer   <- SIGABRT
+So HWC2 + libhybris EGL + the Mali GPU all work. phoc aborts on a heap bug in
+wlroots' GLES2 renderer init where dmabuf import is missing (hybris offers
+EGL_HYBRIS_native_buffer2 instead). With WLR_RENDERER=pixman phoc STAYS UP but
+cannot present (wlr_renderer_swap_buffers failed every frame).
+NEXT: patch wlroots/phoc's GLES2 renderer init for hybris EGL. That is the only
+thing between us and a lit panel -- and it is the same question for our own Qt
+shell, which rendered via eglfs_kms in milestone 9 but skewed and blanked.
+
+WATCH OUT
+  * lxc@android must be a STUB unit, not masked (phosh needs it) and not enabled
+    (the container at boot reboots the phone into recovery). Unmasking it cost a
+    reboot-to-recovery loop tonight.
+  * lxc-stop -k does NOT clean up without a pid namespace: 7 core services
+    (ueventd, logd, servicemanager, hwservicemanager, vold, tombstoned, apexd)
+    survive in the cgroup and block every restart. Kill them by cgroup first.
+  * A container RESTART still fails: Android init exits 11 right after "init
+    second stage started!", almost certainly the HOST-side /dev/__properties__
+    (431 entries) and /dev/socket that Droidian's pre-start.sh creates and binds
+    in. A clean boot always works. Not yet fixed.

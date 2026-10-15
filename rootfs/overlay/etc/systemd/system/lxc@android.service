@@ -1,0 +1,29 @@
+# Lumen: a no-op stub that SHADOWS Droidian's /lib/systemd/system/lxc@android.service.
+#
+# The container must not start at boot: when a HAL fails fatally Android init
+# reboots the HOST ("InitFatalReboot" -> "Reboot ending, jumping to kernel"),
+# and because our boot partition is stock, the fallback boot lands in Android
+# recovery -- an unusable image (DECISIONS 021, 025).
+#
+# Simply disabling it is not enough and masking it is too much: six units
+# Require= it (android-service@*, android_boot_completed, droidian-lmk-disable,
+# droidian-wcnss-enable, droidian_boot_completed, mtp-configfs@rndis), so
+# masking makes phosh and the HAL wrappers unstartable, while unmasking starts
+# the container at boot. A stub satisfies the dependency graph without starting
+# anything -- the approach in Droidian's own porting guide.
+#
+# Start the container by hand:
+#   sudo /usr/local/sbin/lumen-android-prepare && sudo lxc-start -n android -d
+# The real unit stays available at:
+#   /lib/systemd/system/lxc@android.service
+[Unit]
+Description=Lumen stub for the Android container (does NOT start it)
+Documentation=file:///usr/local/sbin/lumen-android-prepare
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/true
+
+[Install]
+WantedBy=multi-user.target

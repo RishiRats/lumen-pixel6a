@@ -198,3 +198,18 @@ restart loop every ~5 s. Both because our `vendor_a` mount hid Droidian's `/usr/
   "init second stage started!". Likely the HOST-side `/dev/__properties__` (431 entries) and
   `/dev/socket` that Droidian's `pre-start.sh` Halium-9 branch creates and binds in — they survive
   the container and a second init finds a populated property area. Clean boot works every time.
+
+## 2026-10-15 — Phosh bring-up notes (DECISIONS 025)
+- **Do not unmask `lxc@android`.** Six units `Require=` it and pull the container at boot; a fatally
+  failing HAL then reboots the host into recovery, one `fastboot boot` per attempt. Ship the no-op
+  stub instead. Clearing the dependency with an empty `Requires=` in a drop-in does not work —
+  packaged *instance* drop-ins (`android-service@hwcomposer.service.d/20-phosh.conf`) sort later.
+- **`getprop` on the host is a good health check** once bionic is bound at `/apex/com.android.runtime`:
+  `getprop init.svc.vendor.hwcomposer-2-4` → `running`.
+- Droidian's `android-service@hwcomposer.service` "fails" loudly (`waitforservice` cores) yet still
+  finishes as a oneshot, which is enough for phosh's `BindsTo=`.
+- After any hwcomposer client dies, restart the HAL: `lxc-attach -n android -- /system/bin/start
+  vendor.hwcomposer-2-4` (Droidian's porting guide says the same).
+- `grep -iE "ion"` matches `ACTION==` in udev rules — a grep that "matches everything" was my own bug.
+- Writing a file as root via an ssh `sudo cmd > file` redirect leaves it `root:root 0600`, and the next
+  run of the same command then fails with "Permission denied" on its own output file.

@@ -201,6 +201,17 @@ PYX
         fi
     fi
     mountpoint -q "$APEXDIR" || mount -o ro,loop "$PAYLOAD" "$APEXDIR" 2>/dev/null
+    # Bind it where libhybris looks BY DEFAULT, so every hybris client works
+    # with no environment variable at all -- systemd units included. Without
+    # this, Droidian's own waitforservice and phoc die with
+    #   "library libc.so not found" / "failed to load bionic libc.so"
+    # because DefaultEnvironment does not reach them from environment.d.
+    if [ -e "$APEXDIR/lib64/bionic/libc.so" ]; then
+        mkdir -p /apex/com.android.runtime
+        mountpoint -q /apex/com.android.runtime \
+            || mount --bind "$APEXDIR" /apex/com.android.runtime \
+            && log "bionic also bound at /apex/com.android.runtime (default hybris path)"
+    fi
     if [ -e "$APEXDIR/lib64/bionic/libc.so" ]; then
         mkdir -p /etc/environment.d
         cat > /etc/environment.d/90-lumen-hybris.conf <<ENVEOF
@@ -214,3 +225,31 @@ ENVEOF
 fi
 
 log "modules $before -> $(wc -l < /proc/modules), gpu=$([ -e /dev/mali0 ] && echo /dev/mali0 || echo none), dri=$(ls /dev/dri 2>/dev/null | tr '\n' ' ')"
+
+# --- 4. udev rules from Android's ueventd ------------------------------------
+# Phosh (and our shell) run as the unprivileged `droidian` user, so the /dev
+# nodes need the ownership and modes Android's ueventd would have applied --
+# notably "mali0 system system 0666". Droidian's porting guide generates these
+# by hand; do it here, because only now is the real vendor mounted.
+# Without them the container comes up with far fewer services (measured: 19
+# running with no rules, 77 with them).
+RULES=/etc/udev/rules.d/70-lumen-android.rules
+NEW=$RULES.new
+find "$ROOTFS" /odm -maxdepth 4 -name 'ueventd*.rc' 2>/dev/null | sort | xargs cat 2>/dev/null \
+    | grep '^/dev' | sed -e 's|^/dev/||' \
+    | awk '{printf "ACTION==\"add\", KERNEL==\"%s\", OWNER=\"%s\", GROUP=\"%s\", MODE=\"%s\"\n",$1,$3,$4,$2}' \
+    | sed -e 's/\r//' > "$NEW" 2>/dev/null
+if [ -s "$NEW" ]; then
+    if ! cmp -s "$NEW" "$RULES"; then
+        mv "$NEW" "$RULES"
+        udevadm control --reload 2>/dev/null
+        udevadm trigger --action=add 2>/dev/null
+        log "wrote $(wc -l < "$RULES") udev rules from ueventd and re-triggered udev"
+    else
+        rm -f "$NEW"
+        log "udev rules already current"
+    fi
+else
+    rm -f "$NEW"
+    log "WARNING: generated no udev rules - is the vendor mounted?"
+fi

@@ -106,13 +106,23 @@ lxc.cap.drop = mac_admin mac_override sys_boot
 LXCCFG
 fi
 
-echo "7/7 keep the Android container OFF by default"
+echo "7/7 keep the Android container OFF by default, via a stub unit"
 # Starting the container at boot while the composer HAL crash-loops resets the
 # phone, and the fallback boot (stock boot partition + our userdata) lands in
 # recovery -- i.e. an unusable image. Until graphics works, Lumen boots without
 # it and the container is started by hand:
 #     sudo /usr/local/sbin/lumen-android-prepare && sudo lxc-start -n android
 rm -f "$mnt/etc/systemd/system/multi-user.target.wants/lxc@android.service"
+# ...but six units Require= lxc@android (android-service@*, phosh via
+# android-service@hwcomposer, android_boot_completed, droidian-lmk-disable,
+# droidian-wcnss-enable, droidian_boot_completed, mtp-configfs@rndis), so
+# merely dropping the wants symlink still lets them pull the container in, and
+# masking it makes phosh unstartable. The overlay ships a no-op stub unit at
+# /etc/systemd/system/lxc@android.service that shadows Droidian's and satisfies
+# all of them without starting anything (DECISIONS 025). Keep it enabled so the
+# dependents resolve.
+ln -sf /etc/systemd/system/lxc@android.service \
+    "$mnt/etc/systemd/system/multi-user.target.wants/lxc@android.service"
 
 sync
 cleanup; trap - EXIT
