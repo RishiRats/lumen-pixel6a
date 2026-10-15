@@ -330,3 +330,82 @@ notes dmabuf import is missing (hybris EGL offers `EGL_HYBRIS_native_buffer2` in
 **Next:** fix/patch the wlroots GLES2 renderer init for hybris EGL (phoc 0.47 here), which is the one
 remaining blocker between us and a lit panel. Note this contradicts 024's guess that the hybris
 composer was a dead end: libhybris's own `test_hwcomposer` SIGBUSes, but phoc's HWC2 backend works.
+
+### 026 — Why phoc cannot render through hybris on bluejay: Mali's EGL has no dmabuf import (2026-10-15)
+Chasing the `free(): invalid pointer` crash in phoc's GLES2 renderer init ended somewhere more
+fundamental. Two measurements settle it.
+
+**1. ARM Mali's Android EGL does not export `EGL_EXT_image_dma_buf_import`.** From phoc's own log of
+the display extensions: `EGL_EXT_image_dma_buf_import` and `..._modifiers` are **absent**, while
+`EGL_HYBRIS_native_buffer2`, `EGL_ANDROID_image_native_buffer` and `EGL_WL_bind_wayland_display` are
+present.
+
+**2. wlroots hard-requires it.** `wlr_gles2_renderer_create()` in wlroots 0.17.4:
+
+    if (!renderer->egl->exts.EXT_image_dma_buf_import) {
+        wlr_log(WLR_ERROR, "EGL_EXT_image_dma_buf_import not supported");
+        free(renderer);
+        return NULL;
+    }
+
+So the log line we were treating as a warning is a **bail-out**: the renderer is never created, and
+fixing the bad `free()` would gain nothing. This is also why Droidian works on Qualcomm ports and not
+here — Adreno's Android EGL exports dmabuf import, Mali's does not. Droidian's wlroots has hybris
+gralloc in the *backend* (`hybris_gralloc_allocate`, `hybris_gralloc_import_buffer`) but its
+*renderer* still demands dmabuf import. This is the `wlroots.patch` that postmarketOS's Halium MR
+mentions having dropped "because it broke the build".
+
+**The crash itself is a second, independent bug: allocators are mixed across the hybris boundary.**
+A 100-line window-less reproducer (no wlroots, no hwcomposer window, `EGL_PLATFORM=hwcomposer`,
+pbuffer surface) gets `GL_RENDERER=Mali-G78`, `OpenGL ES 3.2 v1.r54p1`, compiles both shaders, and
+then aborts inside `glLinkProgram` with `free(): invalid pointer`. gdb on phoc's core puts the
+calling frame inside `/android/vendor/lib64/egl/libGLES_mali.so`. So the Mali driver frees a pointer
+glibc did not allocate — bionic/glibc malloc mixing, which matters for *any* hybris GL client,
+including our own shell if it ever uses hybris EGL.
+
+**Decision: do not pursue the hybris composer path for the shell.** Two routes remain, in order of
+cost:
+1. **DRM/KMS + Mesa.** Mesa is installed with `panfrost_dri.so`, `panthor_dri.so` and
+   `kms_swrast_dri.so`, and Mesa EGL does support dmabuf import, so wlroots' renderer initialises.
+   Note `renderD128` belongs to **exynos-drm**, not a Mali render node, so Mesa will fall back to
+   `kms_swrast` (software) unless panfrost/panthor is wired to the GPU — the vendor `mali_kbase`
+   owns it, and panfrost cannot share that. Expect software rendering, which is still enough for
+   first light and for validating the display pipeline.
+2. **Patch wlroots** to create EGLImages via `EGL_HYBRIS_native_buffer2` instead of dmabuf import,
+   plus fix the allocator mixing. That is the only way to get GPU-accelerated phoc here, and it is a
+   real porting job.
+
+**Open obstacle for route 1:** something already holds DRM master on `/dev/dri/card0` — phoc's DRM
+backend fails with `Could not take device: Device or resource busy` / `Found 0 GPUs`. The Android
+composer HAL is the likely holder (stop `android-service@hwcomposer.service`, not just the container
+service), since the container must not own the display if the host compositor is to drive it.
+
+**Correction and the better route (same day, after more measurement).** Two things above need
+amending:
+
+- **`QT_QPA_EGLFS_KMS_ATOMIC=1` removes the DPU's `plane-less update is detected` rejection.**
+  `shell/spike-qtwayland/run-on-phone.sh` (and `run-shell.sh` on device) default the atomic flag to
+  **0**, and Qt logs "Atomic reported as supported / Atomic disabled". With it set to 1 the counter
+  is exactly **0** plane-less messages (measured against a cleared ring buffer, idle and with the
+  shell running), and the DPU logs only a normal `update decon bts for mode: 1080x2400x60`. Every
+  plane-less message we had blamed on our shell since milestone 9 came from the non-atomic path and
+  from phoc's failed starts. **Make atomic the default in the launcher.**
+- **wlroots' DRM backend proves the display hardware is fine**: `Found 1 GPUs`, DRM backend on
+  `/dev/dri/card0 (exynos)`, `Found 2 DRM CRTCs`, `Found 6 DRM planes`. It is blocked only on
+  becoming DRM master (`libseat` builtin backend, `Permission denied` as the `droidian` user,
+  `Device or resource busy` as root while another master lingers) and then `Failed to create
+  allocator`.
+
+**So the ranked plan is:**
+1. **Qt + DRM/KMS atomic, with no hybris in the graphics path** — this is what Lumen ships, since our
+   shell *is* the compositor (DECISIONS 008). It sidesteps the missing EGL extension, the Mali blob's
+   allocator bug, and any wlroots patching. Known remaining gaps: Mesa cannot drive the Mali
+   (`DRI2: failed to create screen`; `panfrost_dri.so`/`panthor_dri.so` exist but `mali_kbase` owns
+   the GPU), so we are on software rendering; and Mesa has no `EGL_WL_bind_wayland_display`, so
+   Wayland clients fall back to shm (`QT_WAYLAND_HARDWARE_INTEGRATION=shm-emulation-server`) — note
+   hybris EGL *does* expose that extension, which is the long-term argument for hybris EGL.
+2. **GPU acceleration later**, by either a Qt 6 hwcomposer/hybris QPA or DECISIONS 008's recorded Mir
+   fallback (Mir on libhybris is proven by Lomiri). Both require fixing the Mali/hybris allocator
+   mixing first, since it is in the vendor blob path and would hit our shell too.
+3. **Patching Droidian's wlroots Android renderer is validation only** — useful to get stock Phosh up
+   as a Stage 2 hardware check, but throwaway for Lumen. Do not spend the time unless Phosh is wanted.
