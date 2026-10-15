@@ -110,6 +110,16 @@ Create directories as stages need them — don't scaffold empty trees up front.
   `CP1A.260405.005` / `bluejay-16.4-14548185`, bootloader unlocked again (DECISIONS 019). `ap-ar-s` stayed at 3
   across 16↔17, so rule 6's ceiling is unchanged. **After every wipe, turn off Automatic system updates in
   Developer options** — a factory flash re-enables it.
+- **2026-10-15 (later):** the phone **boots Lumen from the power button**. `boot_a` now holds
+  `boot-lumen-real.img` and `lumen-shell.service` starts the shell as the session (phosh masked;
+  installer `scripts/install-shell-service.sh`, shell at `/opt/lumen-shell`). **There is no Android
+  recovery while this image is flashed** -- recovery lives inside boot on the 6a -- so recovery means
+  the bootloader (Vol-Down + Power) and reflashing stock boot from `~/lumen-work/factory/`.
+  The shell runs real apps (Settings, Text Editor, Firefox), in their phone layouts, with
+  notifications, a status bar that avoids the hole-punch camera, its own on-screen keyboard, a lock
+  screen (PAM) and the power key. See DECISIONS 030-033. Known broken: Firefox ignores touch and the
+  keyboard, Settings is slow to appear (ModemManager activation timeout), pulseaudio crash-loops, and
+  the GPU is still llvmpipe.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1

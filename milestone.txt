@@ -667,3 +667,33 @@ WATCH OUT
     second stage started!", almost certainly the HOST-side /dev/__properties__
     (431 entries) and /dev/socket that Droidian's pre-start.sh creates and binds
     in. A clean boot always works. Not yet fixed.
+
+MILESTONE 11 (2026-10-15) — the phone boots our shell, and apps work in it
+  Flashed boot_a with boot-lumen-real.img and enabled lumen-shell.service, so
+  pressing power boots straight into the Lumen tile shell. phosh is masked.
+  NOTE: no Android recovery while this is flashed -- recovery is in boot on the
+  6a. Bootloader is still reachable (Vol-Down + Power) and stock boot is in
+  ~/lumen-work/factory/.
+
+  Apps needed four fixes before any of them ran (DECISIONS 030): a desktop
+  identity (XDG_CURRENT_DESKTOP, without which Settings just exits), software
+  buffers (LLVMpipe has no EGL_WL_bind_wayland_display, so GL clients never
+  present a frame), output scale 2 (or libadwaita lays everything out as a
+  desktop), and a longer splash timeout. Text Editor is up ~400 ms after a tap.
+
+  The shell now has: a notification server of its own (nothing on the image
+  provided org.freedesktop.Notifications), a banner and a pull-down panel, a
+  status bar that keeps clear of the hole-punch camera, an on-screen keyboard
+  we draw ourselves (Qt never wires text-input-v3 to its input method, so the
+  keyboard follows Qt's v3 signals and types by synthesising seat key events --
+  DECISIONS 031), a PAM lock screen, and the power key for blank/lock/wake.
+
+  Popups were killing clients: a popup with no compositor item is never
+  configured, so the client died with Error 71 and took the compositor with it.
+  GTK's touch text handle is a popup, which is why every tap in a text field
+  closed Text Editor. Qt creates popup items itself once autoCreatePopupItems
+  is set (DECISIONS 032).
+
+  STILL BROKEN: Firefox takes neither touch nor keyboard; Settings waits ~25 s
+  on a ModemManager D-Bus activation; pulseaudio SIGSEGV-loops; app icons often
+  fail to load; GPU is llvmpipe.
