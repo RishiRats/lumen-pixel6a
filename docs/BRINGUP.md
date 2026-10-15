@@ -29,6 +29,43 @@ Halium 16 and the kernel need about 150+ GB on a Linux filesystem. NTFS won't wo
    ```
    - 2026-10-10: WD Scorpio Blue 250 GB in a USB 2 enclosure set up as `/mnt/lumen` ✅ (about 30 MB/s).
 
+### Host gotcha: `fastboot update` needs a roomy TMPDIR
+
+`fastboot -w update image-*.zip` extracts every logical image (~6.2 GB for bluejay) to a temp dir
+**before** flashing. On this Fedora host `/tmp` is tmpfs with a 6085 MB per-user quota, so the flash
+dies partway with:
+
+    Zip: unable to write 32768 bytes to file; Disk quota exceeded
+    fastboot: error: failed to extract 'boot.img': I/O error
+
+By then `super_empty` has already been written, so the phone won't boot until the flash is redone.
+Always point fastboot somewhere with >8 GB free:
+
+```bash
+mkdir -p ~/lumen-work/fbtmp
+TMPDIR=$HOME/lumen-work/fbtmp fastboot -w update image-bluejay-cp1a.260405.005.zip
+```
+
+Checked with `quota -s` and `df -h /tmp /`. 2026-10-14: full flash took 202 s this way.
+
+### Classifying a rescue-boot failure without telnet
+
+The Halium initrd's `scripts/panic/telnet` writes its own progress into the USB **serial string**
+(`usb_info()` → `strings/0x409/serialnumber`). The host reads that from sysfs with no root, so it
+tells us how far the initrd got even when the IP link never comes up — the failure that cost ~40
+power cycles on 2026-10-11 with no data. Run `scripts/rescue-watch.sh [timeout]` during a boot:
+
+| Host sees | Initrd reached |
+|---|---|
+| no `18d1:*` at all | gadget never bound — died at/before `usb_setup` (no UDC) |
+| `18d1:d001`, no serial yet | enumerated, gadget strings not written |
+| serial `halium-initrd telnet 192.168.2.15` | bound, script unfinished — stuck in `ifconfig`/`udhcpd`/`telnetd` |
+| serial `…ERROR: could not setup USB as usb0 or rndis0` | neither `rndis0` nor `usb0` appeared |
+| serial `Halium initrd Debug telnet on port 23 on usb0 …` | device side fully up → failure is **host-side** |
+
+Pair it with `udevadm monitor --udev --subsystem-match=usb` (no root needed; this host has
+`kernel.dmesg_restrict=1`, so `dmesg -w` would need sudo).
+
 ## 1. Prepare the phone (still stock) ✅
 
 1. The phone stays on **Android 16 `CP1A.260405.005`** (DECISIONS 014). Don't install Android 17

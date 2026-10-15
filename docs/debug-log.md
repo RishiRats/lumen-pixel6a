@@ -1,0 +1,156 @@
+# Debug log — Stage 1 initrd hang
+
+One entry per boot. Hypothesis, change and expected result are written **before** the boot
+(session rule 6). Stop and rethink after two failures on one theory.
+
+Instrument: `scripts/rescue-watch.sh` reads the initrd's progress out of the USB **serial string**
+(see `docs/BRINGUP.md` → "Classifying a rescue-boot failure without telnet"). Used instead of
+`dmesg -w` because this host has `kernel.dmesg_restrict=1` and `dmesg` would need sudo.
+
+---
+
+## Boot 1 — 2026-10-14 21:45 — dbg4 baseline, attempt 1/5
+
+- **Hypothesis:** the untouched pre-10-11 rescue image (`boot-dbg4.img`, Oct 10 19:34) still brings
+  up the NCM gadget + telnetd. If it does, one of the 10-11 initrd edits broke the rescue; if it
+  does not, the problem is environmental.
+- **Change:** none (that is the point). `fastboot boot ~/lumen-work/out/lumen-boot/boot-dbg4.img`.
+- **Expected:** `18d1:d001` within ~20 s, serial string reaching "Debug telnet on port 23".
+- **Result:** **STAGE 0/4.** Nothing enumerated in 75 s. No `18d1:*`, no fastboot, no adb, no USB
+  net interface. Phone sat on the static Google logo. `fastboot boot` itself returned OKAY in 1.75 s.
+- **Confound — this invalidates the A/B as written:** the phone had just been factory-flashed back
+  to Android 16 (DECISIONS 019), so dbg4 was *not* running in the environment it last succeeded in:
+  `vbmeta` was stock (verity **on**, we normally flash a flags=3 verity-off vbmeta), `userdata` was
+  stock-formatted and encrypted instead of holding the Lumen Debian rootfs, and `metadata` was raw
+  instead of ext4. So "dbg4 failed" cannot yet be read as "environmental" per handover §5.
+- **Conclusion:** do not count this as a baseline data point. Restore the three partitions dbg4
+  last succeeded against, then re-run boots 1-5 for real.
+
+## Boot 2 — pending — dbg4 baseline, attempt 1/5 (re-run in the restored environment)
+
+- **Hypothesis:** with verity-off vbmeta, the Lumen rootfs on userdata and ext4 metadata restored,
+  dbg4 comes up as it did repeatedly on 10-10.
+- **Change:** flash `vbmeta` (verity-off, flags byte 0x03 at offset 123 — verified against stock),
+  `metadata` (fresh 16 MiB ext4, built on host so no rescue shell is needed), `userdata`
+  (`userdata-sparse.img`, the Oct 10 Debian rootfs). No initrd change (session rule 1).
+- **Expected:** `18d1:d001` within ~20 s; serial reaching "Debug telnet on port 23 on usb0".
+- **Result:** **STAGE 0/4 again.** `vbmeta` (verity-off), `metadata` (16 MiB ext4) and `userdata`
+  (3.7 GB sparse, 145 s, rc=0) all flashed clean; `fastboot boot` returned OKAY; nothing enumerated
+  in 75 s; phone on the static Google logo.
+- **Conclusions (two failures on this theory -> stop booting dbg4):**
+  1. The 10-11 initrd edits are **not** the cause: dbg4 predates them and fails identically.
+  2. "Environmental" in handover §5's sense is also wrong: the same cable/port enumerate fastboot
+     reliably seconds before each attempt, and `fastboot boot` transfers 64 MiB without error.
+  3. STAGE 0 = the gadget never binds, so the stall is **earlier than anything the rescue shell can
+     report**. All of 10-11's instrumentation sits downstream of this point. The ~50% rescue
+     flakiness we chased may always have been this same failure.
+
+## Boot 3 — pending — discriminator: is the phone or our boot image at fault?
+
+- **Hypothesis:** the phone, cable, host and USB path are healthy, and the failure is in our boot
+  image (kernel + initrd) or in how it meets the restored stock `vendor_boot`/`dtbo`.
+- **Change:** boot the **stock** `boot.img` (`~/lumen-work/factory/stock-img/boot.img`) instead of
+  ours. Nothing else differs.
+- **Expected:** if stock Android boots and adb appears -> phone/cable/host are fine, and the problem
+  is ours alone. If stock *also* hangs on the Google logo -> the phone itself is in a bad state
+  after the factory flash and no amount of initrd work will help.
+- **Bonus:** a booted Android gives back `adb reboot bootloader`, i.e. a **warm** reboot path, and a
+  chance to read `/sys/fs/pstore/` for the failing boot's console log.
+- **Result:** _(to fill in)_
+
+
+---
+
+## 2026-10-14/15 session — instrument rebuilt, hang localised
+
+### What was wrong with the old approach
+* The rescue NCM gadget enumerated on **3 of 14** boots tonight. It is not a usable
+  instrument. Worse, a run of 3 consecutive successes on one image early on led me to blame
+  images that were in fact identical to it (one pair differed by **3 bytes** of cpio mtime), and
+  I burned ~7 of the maintainer's cold boots on that false lead. **Never conclude "image X is
+  the variable" from this channel without re-running the control in the same session.**
+* `cpio -id` **stops at the first `TRAILER!!!`**, so extracting a 2-member ramdisk silently
+  yields only the prebuilt half -- no `ncm.usb0`, no `scripts/halium` Lumen patches. Images
+  built from such a tree ask for RNDIS, which GKI does not have, so the gadget never binds.
+  Decode members with `zlib.decompressobj(47)` + `unused_data`, then `cpio -idmu` each.
+
+### The working instrument (use this from now on)
+`userdata` must hold **Android's** filesystem (`fastboot -w`), so stock Android boots and adb
+works. Then:
+1. `adb reboot bootloader` (no physical button needed)
+2. `fastboot boot <test image>`
+3. the boot hangs; a panic or the SoC watchdog resets it **warm**, so ramoops survives
+4. Android boots, files the previous boot's console log, and
+   `adb shell dumpsys dropbox --print SYSTEM_LAST_KMSG` returns it (shell can read this;
+   `/sys/fs/pstore` is root-only)
+This produced the first kernel log of a failing Lumen boot in the project (2,935 lines).
+
+### Facts established (all from logs, not inference)
+* **Our kernel is healthy.** With no generic ramdisk it boots stock Android in 22 s,
+  `uname -r = 6.1.145-android14-11-maybe-dirty`, **304 modules**, and adb works over USB -- which
+  means `dwc3`/UDC/configfs gadget all work on our kernel. Earlier claims that our kernel breaks
+  USB or hangs in early init are **withdrawn**.
+* **Our kernel unpacks and runs the Halium initramfs**: `rdinit=` script executed at **0.45 s**.
+* **`/init`'s early path is fine.** A step-by-step replay reached the end in **0.745 s**:
+  sysfs/devpts/run mounts rc=0, conf + `scripts/functions` sourced, `run_scripts init-top`
+  returned in 180 ms, `load_modules` returned. So `init-top` **does** run.
+* **The stall is inside `mountroot` (`scripts/halium:453`), after module loading.** Evidence: a
+  replay that called `mountroot` never came back, and the **hardware watchdog did not fire** --
+  the watchdog driver is a vendor module, so modules had loaded and were petting it.
+* **Background timers do not work for this hang.** `lumen.reboot_after` (initrd's own),
+  `lumen.dump` in `init-top`, and `lumen.dump` in `/init` all failed to fire. The one panic that
+  did land came from an **explicit foreground** `echo c > /proc/sysrq-trigger`, and even that did
+  not complete -- `bootreason` was `watchdog,apc,early`, i.e. the panic path hung and the
+  hardware watchdog did the reset.
+* The bootloader log (also in `SYSTEM_LAST_KMSG`) shows `HASH_MISMATCH` on vbmeta -- expected,
+  that is our hand-patched flags=3 verity-off vbmeta. Harmless while unlocked.
+
+### Next step
+Bisect **inside** `mountroot` with foreground markers and an explicit panic after each phase
+(pre_mountroot, module load, userdata wait, fsck, mount, Android-image setup). Do not rely on a
+background timer. Note the conflict to resolve first: reproducing the real hang wants the Lumen
+rootfs on `userdata`, but the log channel needs Android bootable there. The fix is the standard
+Droidian/Halium layout -- keep Android's `userdata` and put the Debian rootfs on it as a
+**`rootfs.img` mounted loopback** -- which keeps both.
+
+### Late-session results (2026-10-15 00:00-01:00)
+
+* **A panic cannot reboot this phone.** The log shows `Rebooting in 5 seconds..` then
+  `Reboot failed -- System halted`; the SoC watchdog finishes the job ~90 s later, which is why
+  `bootreason` is almost always `watchdog,apc,early`. Ramoops survives that path.
+* **A forced power+vol-down reset wipes DRAM** (no `SYSTEM_LAST_KMSG` afterwards). Only
+  panic/watchdog resets preserve the log. So never force-reset a boot whose log you want.
+* **Background timers in the initramfs DO work**: a self-test fired at 20.46 s while the
+  foreground blocked in `sleep 600`. Earlier "timer never fired" results were therefore not
+  instrument failures - but see below, they were measuring the wrong thing anyway.
+* `dumpsys dropbox --print SYSTEM_LAST_KMSG` prints **every** stored entry concatenated. Find the
+  one you want by its `rdinit=`/cmdline line or its `YYYY-MM-DD HH:MM:SS` header, or you will read
+  an older boot's log and draw the wrong conclusion (this happened once tonight).
+* **`mountroot` completes in 2.9 s** on our kernel. A full replay (mounts -> conf -> `init-top` ->
+  `load_modules` -> `. /scripts/local` -> `. /scripts/halium` -> `mount_top` -> `mount_premount` ->
+  `mountroot`) reached `J-MOUNTROOT-RETURNED` at 2.907 s and `99-survived` at 2.908 s.
+  **Caveat: `userdata` held Android's filesystem for this test**, so there was no Lumen rootfs to
+  fsck/resize/mount and no Android-container setup. The heavy path is still unexercised.
+* `load_modules` (initramfs-tools' own) is a **no-op** here; the vendor modules are loaded inside
+  `mountroot` by `scripts/halium`. Anything that needs a module-provided device (e.g.
+  `/dev/watchdog`) must therefore arm itself *after* that, or poll for the device in the
+  background.
+
+### The blocker to resolve next
+Reproducing the hang needs the Lumen rootfs on `userdata`; the log channel needs Android bootable
+on `userdata`. Options, best first:
+1. **Put the rootfs on its own logical partition in `super`** (`fastboot create-logical-partition`
+   from fastbootd). Android ignores it, so adb and the log channel keep working, and our initrd is
+   the `dynparts-lvm` variant which is built for dynamic partitions. Point `scripts/halium` at it.
+2. **`rootfs.img` as a file on `userdata`** - what LuneOS's bluejay port does ("push `rootfs.img`
+   and `android-rootfs.img` into an unencrypted `userdata`"). Needs userdata unencrypted, which
+   breaks normal Android boot, so it costs the log channel.
+3. Rootfs straight onto `userdata` (tonight's layout) and read pstore from our own initrd on the
+   next boot, writing it somewhere readable. Most work, least certain.
+
+### Useful external reference
+`achunt2143/luneos-bootimg-bluejay` - the only other bluejay Halium 16 port. Confirms:
+`SYSVIPC`, `FANOTIFY`, `NET_L3_MASTER_DEV` are KMI poison and must stay off (our
+`kernel/lumen_defconfig` already excludes all three); they pin ACK `android14-6.1-2026-06_r7`;
+their debug image gets an **adb shell inside the initramfs**, which is a far better channel than
+our NCM/telnet rescue (3 of 14 boots tonight).

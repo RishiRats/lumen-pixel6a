@@ -1,0 +1,251 @@
+================================================================================
+LUMEN — HANDOVER / STATE OF PLAY
+Pixel 6a (bluejay, Tensor gs101) Linux phone OS
+Written 2026-10-14. Repo: /home/rishirats/Linuxonpixel (branch main)
+================================================================================
+
+Read CLAUDE.md, docs/ARCHITECTURE.md, docs/ROADMAP.md, docs/SECURITY.md,
+docs/DECISIONS.md (001-018), kernel/README.md, rootfs/README.md, halium/README.md,
+docs/BRINGUP.md before doing anything. This file is the live debugging state that
+those docs do not yet contain.
+
+
+--------------------------------------------------------------------------------
+1. WHERE THE PROJECT IS
+--------------------------------------------------------------------------------
+Stage 0  DONE. Qt Wayland Compositor chosen (DECISIONS 008). Shell spike in
+         shell/spike-qtwayland/ runs nested on the Fedora laptop: tiles, app list,
+         gestures, recents all work. Zero phone dependency.
+
+Stage 1  IN PROGRESS — "boot to a shell + SSH over USB". This is where all of
+         2026-10-10 .. 2026-10-11 went. Not finished. Current blocker below.
+
+
+--------------------------------------------------------------------------------
+2. WHAT IS PROVEN TO WORK (do not re-litigate / re-test)
+--------------------------------------------------------------------------------
+* Lumen kernel: GKI 6.1.145, ACK tag android14-6.1-2025-09_r22,
+  kernel/lumen_defconfig, CONFIG_MODULE_SIG_PROTECT off.
+  - Boots via `fastboot boot`.
+  - Loads ALL stock vendor modules (313 on lumen_test_defconfig, 304 on
+    lumen_defconfig because 6 became built-in + 3 VPN add-ons skipped).
+  - Wi-Fi scans, Bluetooth, NFC, 36/36 sensors, display, touch, modem fw: OK.
+* boot.img MUST be stamped with stock's security patch level
+  (scripts/kernel-bootimg.sh, called by scripts/kernel-build.sh). Otherwise
+  KeyMint upgrades the disk-encryption keys and stock can no longer unlock
+  userdata -> recovery -> factory reset. This caused all three resets on 10-10.
+* Halium initrd (scripts/make-initrd.sh + overlay) loads vendor_boot modules in
+  ~2.7 s and finds the userdata partition.
+* Debian rootfs on userdata is VALID:
+    chroot /rootfs /bin/true            -> exit 0
+    /lib/systemd/systemd --version      -> "systemd 257"
+* Rescue shell: `lumen.shell` on the cmdline brings up an NCM USB gadget and
+  busybox telnetd at 192.168.2.15:23. Has wget and nc.
+* userdata is now resized to the full ~110 GB (28,906,005 x 4K blocks).
+* metadata partition has been mke2fs'd to ext4 and is used purely as a scratch
+  trace partition (it is otherwise unused on this device).
+
+
+--------------------------------------------------------------------------------
+3. THE ACTUAL BUG WE ARE CHASING
+--------------------------------------------------------------------------------
+A real Lumen boot (not the rescue image) HANGS INSIDE THE INITRD, BEFORE
+switch_root. It is NOT systemd and NOT the rootfs.
+
+Evidence chain:
+* A telnet stop placed at `init-bottom` (i.e. AFTER mountroot() returns) never
+  comes up. A stop placed right after module-load / "userdata appeared" DOES
+  come up. => the stall is between those two points.
+* The `init=` wrapper script never ran, and the files it was supposed to copy
+  into the rootfs were never copied. => switch_root never happened.
+* The trace file on the metadata partition is never written by a real boot
+  (only rescue boots have ever written markers there: "trace mounted",
+  "lumen.shell requested"). => the stall is at or before the userdata mount.
+
+Suspects in that window, ALL MEASURED FROM THE RESCUE SHELL AND ALL FAST:
+* e2fsck on the 110 GB userdata        -> 2 seconds
+* mount -o discard                     -> 2 seconds, rc=0
+* online resize                        -> already complete, nothing to do
+=> each is individually eliminated as "the slow thing". The stall is something
+   else in that window, or an ordering/interaction effect, and has never been
+   observed live.
+
+
+--------------------------------------------------------------------------------
+4. WHY PROGRESS STALLED — THE DEBUGGING LOOP ITSELF IS BROKEN
+--------------------------------------------------------------------------------
+~40 power cycles were burned on 10-11 for almost no data, because:
+
+(a) Every data point needed TWO cold boots (one to test, one to read the trace).
+(b) The rescue USB/telnet channel only enumerates ~50% of the time, lately worse.
+(c) We kept EDITING the rescue path while depending on it as the instrument.
+(d) console=ttynull, so kernel logs only survive via ramoops after a *warm*
+    reboot. A hung Pixel's long power-press is a hard reset, not a power-off,
+    which wiped pstore repeatedly and cost us the failing boot's log every time.
+(e) `fastboot fetch` is FULLY DISABLED on this bootloader. Tested against
+    boot dtbo misc frp vbmeta klog persist metadata userdata — all "restricted".
+    Device-mode USB (rescue telnet) is therefore the ONLY way to read data off
+    the phone. There is no fallback channel.
+(f) The telnet pipe TRUNCATES LINES AT ~70-80 CHARS. This silently corrupted an
+    mke2fs command and cost an entire cycle. Hence scripts/lumen-diag is baked
+    into the initrd so one short command (`sh /lumen-diag`) runs a whole pass.
+(g) scripts/rescue-exec.py is buggy (marker/echo parsing). Use raw
+    `nc 192.168.2.15 23` instead.
+(h) My own instrumentation caused failures twice:
+      - a 1 s USB-session retry loop killed enumeration mid-handshake
+        (fixed to a 6 s window; rescue then came up in 16 s repeatedly);
+      - a verification script using a naive gzip offset gave false negatives
+        (use unpack_bootimg.py instead).
+(i) KNOWN GOOD RECOVERY TRICK (kernel/README.md, 10-10 22:18): after flash/crash
+    cycles the Tensor USB-C controller is left wedged in a state that
+    `fastboot boot` does NOT reset. Only a real power-off clears it. ALWAYS
+    cold-boot the phone (full power-off via the bootloader menu, then
+    power+vol-down straight to fastboot) before any USB test.
+
+Fixes tried for the 5 consecutive rescue-USB failures (13:49 -> 14:42 on 10-11):
+  1. UDC-probe wait before gadget bind      -> did not help
+  2. Moving the lumen.shell stop to before the metadata trace mount
+     (theory: dirty metadata fs stalls the mount)   -> did not help
+
+
+--------------------------------------------------------------------------------
+5. THE PENDING NEXT STEP (A/B test, never run)
+--------------------------------------------------------------------------------
+Isolate "my initrd changes" from "the environment":
+
+  fastboot boot ~/lumen-work/out/lumen-boot/boot-dbg4.img
+
+boot-dbg4.img is the ORIGINAL rescue image from before 10-11's initrd changes
+(dated Oct 10 19:34; no metadata trace, no UDC wait, no reorder). It worked
+repeatedly early on. It exists on disk.
+
+  * dbg4 comes up  -> one of my initrd changes broke the rescue. Revert to that
+                      known-good base and re-instrument from there.
+  * dbg4 also fails -> the problem is environmental (cable / port / phone state).
+                      STOP EDITING THE INITRD.
+
+dbg4 predates scripts/lumen-diag, so if it connects, read the trace with SHORT
+raw nc commands, and fsck the metadata fs first (it may be dirty):
+  mount /dev/disk/by-partlabel/metadata /md ; cat /md/lumen-trace.log
+
+Watch for:  lsusb 18d1:d001   (rescue)   /   18d1:4ee0 (fastboot)
+then:       ip -br addr  for a 192.168.2.x link
+then:       printf 'sh /lumen-diag\n' | nc 192.168.2.15 23
+
+
+--------------------------------------------------------------------------------
+6. AGREED RULES FOR THE NEXT SESSION (from the user, 2026-10-14)
+--------------------------------------------------------------------------------
+1. DO NOT edit the rescue/USB/telnet path until its baseline is known. First:
+   boot untouched boot-dbg4.img 3-5 times while watching host `dmesg -w`, to
+   classify each failure as phone-side vs host-side.
+2. Then RESTRUCTURE the debugging: start the USB gadget + telnetd at the very
+   START of the NORMAL boot, in the background, then continue booting. When it
+   hangs, connect live and inspect ps, /proc/<pid>/stack, /proc/<pid>/cmdline,
+   dmesg. No separate rescue boot, no second cold boot per data point.
+3. Wrap each suspect initrd step with
+     timeout 30 <step> || echo TIMEOUT >/dev/kmsg
+4. Never type long commands over telnet. Bake scripts into the image.
+5. Verify every check against a real result (exit code, actual mount output)
+   before claiming success.
+6. ONE VARIABLE PER BOOT. Keep docs/debug-log.md: hypothesis, change, expected
+   result — written BEFORE each boot. Stop and rethink after 2 failures on one
+   theory.
+7. Follow CLAUDE.md device-safety rules. Ask before any fastboot flash/erase.
+
+HOST-SIDE GOTCHA FOUND 2026-10-14: this Fedora host has
+kernel.dmesg_restrict=1, so `dmesg -w` needs root. Options for rule 1:
+  * user runs `! sudo dmesg -w` in the session (output lands in the transcript);
+  * or use `udevadm monitor --udev --subsystem-match=usb` (no root needed);
+  * or `sudo sysctl -w kernel.dmesg_restrict=0` once for the session.
+
+
+--------------------------------------------------------------------------------
+7. DEVICE STATE
+--------------------------------------------------------------------------------
+Phone: spare Pixel 6a, Android 16 CP1A.260405.005, bootloader bluejay-16.4-14548185,
+       BOOTLOADER UNLOCKED. Device-unique partitions backed up and verified
+       (~/lumen-backups/ and /mnt/lumen/backups/).
+NEVER flash an older bootloader (anti-rollback). Do not accept Android 17 OTAs.
+
+Currently flashed:
+  vbmeta   = verity-off (flags=3, bytes 120-123 patched to 3 by hand; fastboot 37's
+             --disable-verity fails on bluejay with "Failed to find AVB_MAGIC")
+  boot     = Lumen rescue image
+  userdata = Lumen Debian rootfs (ext4, full ~110 GB)
+  metadata = fresh ext4, scratch trace partition
+
+Restore to stock: flash stock vbmeta + boot (+ vendor_dlkm from fastbootd) from
+~/lumen-work/factory/stock-img/, then `fastboot -w`.
+
+At the time of writing the phone is NOT connected (no 18d1:* on lsusb, no
+fastboot devices). Last confirmed in fastboot 2026-10-11 16:19:56 (18d1:4ee0,
+product: bluejay).
+
+
+--------------------------------------------------------------------------------
+8. BUILD ARTIFACTS AND SCRIPTS
+--------------------------------------------------------------------------------
+Artifacts live in ~/lumen-work/ (NOT in the repo):
+  out/lumen-boot/*.img              boot images incl. boot-dbg4.img, boot-run.img
+  out/lumen_defconfig/Image.lz4     kernel image
+  initrd/lumen-initrd.img           Halium initrd
+  rootfs/lumen-rootfs.img           Debian rootfs
+  userdata/userdata-raw.img
+  factory/stock-img/                stock boot/vbmeta/vendor_dlkm for restore
+  kernel-bluejay/                   kernel source tree
+
+Scripts (scripts/):
+  kernel-build.sh         builds the kernel, calls kernel-bootimg.sh
+  kernel-bootimg.sh       repacks boot.img, STAMPS STOCK PATCH LEVEL (critical)
+  make-initrd.sh          builds the Halium initrd (+ overlay, lumen-diag)
+  make-rootfs.sh          Debian rootfs
+  make-userdata.sh        userdata image
+  make-vendor-dlkm.sh     our own vendor_dlkm (not currently used)
+  build-shell.sh          runs a command in the podman build container
+  device-info.sh          adb/fastboot device summary
+  backup-device-partitions.sh
+  setup-build-disk.sh
+  rescue-exec.py          BUGGY — prefer raw nc
+  lumen-diag              baked into the initrd; `sh /lumen-diag` = full pass
+  lumen-debug-init        init wrapper used for trace experiments
+
+Uncommitted at time of writing:
+  M scripts/make-initrd.sh
+  ?? scripts/lumen-diag
+
+
+--------------------------------------------------------------------------------
+9. STANDING PERMISSIONS FROM THE USER
+--------------------------------------------------------------------------------
+* "u can use sudo and adb commands u dont have to give em to me to run" — BUT
+  sudo needs their password, which I cannot supply (the harness blocks
+  credential materialization). Hand sudo commands over as `! sudo ...`.
+* "i dont mind u breaking stuff coz i can always reflash" — test boots that crash
+  or need a factory reset are acceptable on the spare.
+* CLAUDE.md rule 1 still applies: every fastboot flash / erase / flashing lock
+  needs an explicit per-command yes in that session.
+* The user does a proper power-off via the bootloader menu for cold boots.
+  Note: "when its on google screen even powering it off takes like more than a
+  minute."
+* adb / `fastboot boot` I run myself. Run device jobs with run_in_background —
+  a user message cancels a foreground command.
+* fastboot 37 "Error reading sparse file" = flaky USB transfer. Flash raw with
+  -S 240M, in the background, with retries.
+* pgrep/pkill -f match their own command line — guard against self-matching.
+
+
+--------------------------------------------------------------------------------
+10. THE ALTERNATIVE ON THE TABLE
+--------------------------------------------------------------------------------
+If the bring-up grind continues without progress, the offered alternative is to
+PAUSE phone bring-up and work on the shell: it runs nested on the laptop, has no
+phone/USB dependency, and is where this project's distinctive value is. The user
+has not taken this option. Everything is committed; the phone is in a safe,
+recoverable state.
+
+Full transcript of the 10-10/10-11 sessions:
+/home/rishirats/.claude/projects/-home-rishirats-Linuxonpixel/bb632e8f-77b5-413d-ba64-c1f9f2820e9c.jsonl
+(task outputs under
+ /tmp/claude-1000/-home-rishirats-Linuxonpixel/bb632e8f-77b5-413d-ba64-c1f9f2820e9c/tasks/)
+================================================================================

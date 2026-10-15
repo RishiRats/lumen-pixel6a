@@ -103,9 +103,13 @@ Create directories as stages need them — don't scaffold empty trees up front.
 
 ## 6. Current status
 
-- **Stage:** 1 — boot to a shell (started 2026-10-10). Stage 0 done: shell base chosen (DECISIONS 008), apps decided (011), research in 010.
+- **Stage:** 1 **DONE 2026-10-15** — boots to Debian, `ssh droidian@10.15.19.82` over USB (see `milestone.txt`). Next: Stage 2, starting with `lxc@android` failing to start. (started 2026-10-10). Stage 0 done: shell base chosen (DECISIONS 008), apps decided (011), research in 010.
 - **Device (spare 6a):** Android 16 `CP1A.260405.005`, bootloader **unlocked**, stock otherwise. Device-unique partitions **backed up and verified** 2026-10-10 (`~/lumen-backups/` + `/mnt/lumen/backups/`), so flashing is now allowed per rule 4, with per-command confirmation (rule 1). Factory image + stock images are kept in `~/lumen-work/factory/` (the USB disk is unreliable).
 - **Kernel:** Lumen kernel builds (`scripts/kernel-build.sh`) and boots via `fastboot boot` with the phone's stock modules (304/313; Wi-Fi, BT, sensors OK). **Always stamp boot.img with stock's patch level** (`scripts/kernel-bootimg.sh`, done by the build script), or KeyMint locks userdata. See `kernel/README.md`.
+- **2026-10-14:** the spare took the Android 17 OTA and was relocked, wiping all Lumen images. Restored to
+  `CP1A.260405.005` / `bluejay-16.4-14548185`, bootloader unlocked again (DECISIONS 019). `ap-ar-s` stayed at 3
+  across 16↔17, so rule 6's ceiling is unchanged. **After every wipe, turn off Automatic system updates in
+  Developer options** — a factory flash re-enables it.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1

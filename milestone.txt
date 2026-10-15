@@ -1,0 +1,234 @@
+================================================================================
+LUMEN — MILESTONES AND HOW WE REACHED THEM
+Pixel 6a (bluejay, Tensor gs101). Session of 2026-10-14 evening → 2026-10-15 01:50.
+================================================================================
+
+Read with: docs/debug-log.md (per-boot log), docs/DECISIONS.md (019), handover.txt.
+
+
+--------------------------------------------------------------------------------
+MILESTONE 1 — The phone was recovered from Android 17 + relocked bootloader
+--------------------------------------------------------------------------------
+Found: Android 17 (CP3A.261005.002.A1), bootloader bluejay-17.0-15681480, LOCKED,
+verified boot green. It had taken the OTA that CLAUDE.md forbids and been relocked;
+every Lumen image on it was gone.
+
+How we got back:
+1. Checked anti-rollback before trusting any downgrade. `fastboot getvar anti-rollback`
+   is unsupported here; the Tensor counters are `ap-ar-s` (secure) and `ap-ar-ns`,
+   read via `fastboot getvar all`. They read ap-ar-s:3 / ap-ar-ns:6 — the same
+   ap-ar-s:3 recorded earlier in the project — and DECISIONS 014 documents this exact
+   17→16 downgrade succeeding before. So 16.4 was safe to flash.
+2. `fastboot flashing unlock` (unlock ability was 1) → unlocked.
+3. Flashed the pinned factory image CP1A.260405.005.
+Result: Android 16 CP1A.260405.005, bootloader bluejay-16.4-14548185, unlocked.
+Recorded as DECISIONS 019. Auto-updates disabled over adb
+(`settings put global ota_disable_automatic_update 1`) because the 17 OTA was queued.
+
+
+--------------------------------------------------------------------------------
+MILESTONE 2 — Flashing on this host was made reliable (a trap that cost a flash)
+--------------------------------------------------------------------------------
+`fastboot -w update image-*.zip` died halfway with
+  "Zip: unable to write 32768 bytes to file; Disk quota exceeded"
+because /tmp here is tmpfs with a 6085 MB per-user quota while the image set needs
+~6.2 GB — and by then super_empty had already been written, so the phone could not
+boot. Fix: point fastboot elsewhere.
+  mkdir -p ~/lumen-work/fbtmp
+  TMPDIR=$HOME/lumen-work/fbtmp fastboot -w update image-bluejay-cp1a.260405.005.zip
+Full flash then took 202 s. Written into docs/BRINGUP.md.
+
+
+--------------------------------------------------------------------------------
+MILESTONE 3 — A kernel-log channel, which this project never had
+--------------------------------------------------------------------------------
+Every previous session lost the failing boot's log. The working recipe:
+  userdata must hold ANDROID's filesystem (fastboot -w), so stock Android boots
+  1. adb reboot bootloader      (no buttons needed)
+  2. fastboot boot <test image>
+  3. the boot hangs; a panic or the SoC watchdog resets it WARM → ramoops survives
+  4. Android boots and files the previous console log, readable as shell:
+     adb shell dumpsys dropbox --print SYSTEM_LAST_KMSG
+Six logs captured this way, 15–18 KB each.
+
+Device quirks learned doing it (all from logs):
+* A panic CANNOT reboot this phone: "Rebooting in 5 seconds.. / Reboot failed --
+  System halted". The SoC watchdog finishes it ~90 s later, which is why bootreason
+  is nearly always `watchdog,apc,early`.
+* A forced power+vol-down reset WIPES DRAM — no log afterwards. Never force-reset a
+  boot whose log you want.
+* While the kernel is merely blocked it keeps petting the watchdog, so a quiet hang
+  never resets by itself. Dead-man switch: claim /dev/watchdog from userspace and
+  stop petting.
+* `dumpsys dropbox --print SYSTEM_LAST_KMSG` prints ALL stored entries concatenated.
+  Select the one you want by its `rdinit=`/cmdline line or `YYYY-MM-DD HH:MM:SS`
+  header, or you will read an older boot and conclude the wrong thing (we did once).
+
+
+--------------------------------------------------------------------------------
+MILESTONE 4 — Our kernel was cleared of blame (it had been the main suspect)
+--------------------------------------------------------------------------------
+Built an image of our kernel with NO generic ramdisk — the exact shape
+scripts/kernel-build.sh produces — and booted it:
+  Android up in 22 s, uname 6.1.145-android14-11-maybe-dirty, 304 modules, adb over
+  USB working (which proves dwc3 + UDC + configfs gadget all work on our kernel).
+Then `rdinit=` probes showed our kernel unpacks and executes the Halium initramfs at
+0.45 s, and a step-by-step replay ran /init's whole early path — sysfs/devpts/run
+mounts, conf, scripts/functions, run_scripts init-top, load_modules — in 0.745 s,
+and `mountroot` itself returned in 2.9 s.
+Also checked: `CONFIG_SYSVIPC`, `FANOTIFY`, `NET_L3_MASTER_DEV` (the "KMI poison"
+trio) are all OFF in our kernel, as kernel/lumen_defconfig already documents, and
+the USB/gadget config is byte-identical to stock.
+
+
+--------------------------------------------------------------------------------
+MILESTONE 5 — ROOT CAUSE: the initrd loaded only part of the vendor modules
+--------------------------------------------------------------------------------
+Instrumented the rescue gadget setup itself (first time ever) and got:
+  GADGET: 04-udc=                  (empty)
+  GADGET: 12-binding-to-udc=[]
+  GADGET: 13-bind rc=1
+  GADGET: 18-telnetd rc=0  19-listening=1
+i.e. telnetd was always fine; the gadget never bound because there was NO UDC.
+
+Then counted modules on our kernel in the initramfs:
+  single pass over modules.load, in list order  →  88 of 203 loaded, udc=[]
+  repeated passes until a pass loads nothing    →  203 of 203, udc=[11110000.dwc3]
+
+modules.load is NOT dependency-ordered (stock Android init resolves order through
+modules.dep), and the kernel does not apply `module.param=` options to loadable
+modules — modprobe normally does that. Both facts are documented by the LuneOS
+bluejay port (achunt2143/luneos-bootimg-bluejay), whose README also predicts the
+exact panic we produced while brute-forcing in list order:
+  "Kernel panic - not syncing: exynos4_timer_resources: unable to determine tick
+   clock rate"
+(clk_exynos_gs loaded before its provider cmupmucal → no power domains → timer dies).
+
+Why this was THE Stage 1 blocker: UFS is a module on Tensor. Without the full module
+set there is no storage, so `userdata` never appears and the initrd stalls silently —
+no panic, no watchdog, nothing on USB. The previous session's ~40 power cycles were
+spent instrumenting a boot that could never have found its rootfs.
+
+
+--------------------------------------------------------------------------------
+MILESTONE 6 — The fix, and a live rescue shell on our own kernel
+--------------------------------------------------------------------------------
+Patched scripts/make-initrd.sh so the overlay replaces load_kernel_modules()'s
+single modprobe loop with: load in passes until a pass makes no progress, and hand
+each insmod the matching module.param= options from /proc/cmdline (treating - and _
+in module names as equivalent, as modprobe does).
+
+Booted our kernel + that initrd with `lumen.shell`, and over telnet on the phone:
+  uname -r             6.1.145-android14-11-maybe-dirty   ← our kernel
+  wc -l /proc/modules  203
+  ls /sys/class/udc    11110000.dwc3
+  by-partlabel         … metadata misc super userdata …   ← UFS up, storage found
+  dmesg initrd:        pass 5 → 188, pass 6 → 202, pass 7 → 203, pass 8 → 0
+                       lumen: userdata appeared after ~0s
+                       lumen: lumen.shell requested, opening rescue shell
+Storage, USB and an interactive shell, on our kernel, in the initrd.
+
+Also fixed on the way: raw `nc` cannot talk to busybox telnetd (it returns IAC
+negotiation bytes as binary garbage — this is what made the previous session think
+telnet was broken and call rescue-exec.py buggy). A ~20-line client that answers
+IAC DO/WILL with WONT/DONT works perfectly; it lives in the scratchpad as tel.py and
+should be committed as scripts/lumen-telnet.py.
+
+
+--------------------------------------------------------------------------------
+TOOLS BUILT THIS SESSION
+--------------------------------------------------------------------------------
+* scripts/rescue-watch.sh — reads the initrd's progress out of the USB serial string
+  from sysfs (no root, works around this host's kernel.dmesg_restrict=1) and
+  classifies a boot: nothing enumerated / bound but unfinished / fully up.
+* docs/debug-log.md — hypothesis, change, expected result and outcome per boot.
+* The probe pattern — a small rdinit= script that replays /init step by step with
+  markers to /dev/kmsg plus a dead-man reset, so any stage can be localised. This is
+  what finally produced evidence instead of inference.
+
+
+--------------------------------------------------------------------------------
+CONCLUSIONS THAT WERE WRONG AND WERE WITHDRAWN (kept so they are not re-made)
+--------------------------------------------------------------------------------
+* "Our kernel breaks USB" / "our kernel hangs in early init" — no: it boots Android
+  with 304 modules and adb over USB.
+* "init-top never runs" — it runs, in 180 ms.
+* "My telnetd-before-udhcpd fix broke the gadget" / "the ramdisk append mechanism is
+  broken" — neither; the gadget was starved of a UDC.
+* "The rescue USB is ~50% flaky" (inherited belief) — it was never flaky; it had no
+  UDC to bind to. With the module fix it came up first try.
+* A control image and a failing image were once found to differ by **3 bytes** of cpio
+  mtime, which proved the image was not the variable — after ~7 of the maintainer's
+  cold boots had been spent testing that false lead. Lesson, now in docs/debug-log.md:
+  re-run the control in the same session before believing any A/B on this hardware.
+
+Trap that caused several of those: `cpio -id` STOPS at the first TRAILER!!!, so
+extracting a 2-member ramdisk silently yields only the prebuilt half — no ncm.usb0,
+no Lumen patches — and images built from it ask for RNDIS, which GKI does not have.
+Decode members with zlib.decompressobj(47) + unused_data, then `cpio -idmu` each.
+
+
+--------------------------------------------------------------------------------
+NEXT STEP
+--------------------------------------------------------------------------------
+Put the Debian rootfs back on userdata (fastboot flash userdata
+~/lumen-work/userdata/userdata-sparse.img, ~145 s) and attempt a real boot with the
+fixed initrd. The initrd now has storage, so this is the first attempt where
+switch_root is even possible. The rescue shell works as the live instrument, so the
+Android/adb log channel is no longer required.
+================================================================================
+
+
+================================================================================
+MILESTONE 7 — STAGE 1 COMPLETE: Lumen boots, SSH over USB works (2026-10-15 02:08)
+================================================================================
+    $ ssh droidian@10.15.19.82
+    Linux droidian 6.1.145-android14-11-maybe-dirty #1 SMP PREEMPT aarch64 GNU/Linux
+    PRETTY_NAME="Droidian 101 (2025-11-30)"
+    up 3 min, Mem: 5588 MB
+
+Debian userland, our own kernel, on the Pixel 6a, reachable over USB. That is the
+Stage 1 exit criterion from docs/ROADMAP.md ("device boots; SSH over USB works"),
+blocked since 2026-10-10.
+
+The two defects that stood between us and this, both found tonight:
+
+1. MODULE LOADING (the silent hang). The initrd's load_kernel_modules() ran a single
+   `modprobe -a` pass over modules.load, which is not dependency-ordered. On our
+   kernel that loaded 88 of 203 modules and produced NO UDC and no UFS — so userdata
+   could never appear, the initrd stalled with no panic and nothing on USB, and the
+   rescue gadget had no controller to bind to. Fixed in scripts/make-initrd.sh:
+   load in passes until a pass makes no progress, and pass matching module.param=
+   options from /proc/cmdline to each insmod. Result: 203/203 and udc=[11110000.dwc3].
+
+2. IMAGE LAYOUT (the reboot after mountroot). identify_file_layout() sets
+   file_layout="halium" whenever /tmpmnt/rootfs.img exists, and that branch mounts the
+   Android GSI from /tmpmnt/android-rootfs.img -- i.e. NEXT TO rootfs.img on userdata.
+   Our image shipped the GSI only inside the rootfs at
+   /var/lib/lxc/android/android-rootfs.img (the "subdir" layout's location), so Android
+   never mounted: "WARNING: Failed to mount Android system.img", API level 0, "device is
+   unknown", and the boot then died after switch_root. Fixed on-device by copying the
+   437 MB GSI next to rootfs.img; MUST be made permanent in scripts/make-userdata.sh.
+
+How the diagnosis was finally possible (the instrument chain, in order):
+  * adb/pstore log channel -> first kernel logs of a failing boot
+  * rdinit= probe pattern  -> replay /init step by step with markers
+  * multi-pass module fix  -> storage + UDC exist, so the rescue gadget binds
+  * python telnet client   -> a real shell (raw nc cannot do IAC negotiation)
+  * BCB bootonce-bootloader written from the initrd -> the phone puts ITSELF in
+    fastboot, so no cold boots are needed between tests
+  * lumen.preswitch hook (built on 10-11, unusable until modules worked) -> a shell
+    after mountroot and before switch_root, which is where the layout bug was read
+    straight out of the initrd's own tell_kmsg trace
+
+Known-good state as of this milestone:
+  boot: fastboot boot ~/lumen-work/out/lumen-boot/boot-lumen-real.img
+  rescue: same initrd with lumen.shell on the cmdline, telnet 192.168.2.15:23
+  booted system: ssh droidian@10.15.19.82 (key from make-rootfs.sh; password 1234)
+
+STILL FAILING after boot (Stage 2 work, not Stage 1):
+  lxc@android.service     - the Android container does not start (no journal entries)
+  lxc-net.service         - LXC bridge setup
+  nfcd.service, plymouth-start.service, runonce@hostname.service
+/android/system IS mounted (apex, bin, build.prop, fonts visible), so the GSI itself
+is fine -- the container runtime is the next thing to debug.

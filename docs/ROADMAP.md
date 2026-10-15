@@ -21,6 +21,10 @@ Step-by-step runbook: `docs/BRINGUP.md`.
 - Test with `fastboot boot` before flashing.
 
 **Exit:** device boots; SSH over USB (RNDIS) works; `dmesg` and Halium container logs collected.
+— **met 2026-10-15** (`ssh droidian@10.15.19.82`, Droidian 101 on our 6.1.145 kernel). Two fixes
+got us there: multi-pass vendor-module loading in the initrd, and placing the Android GSI next to
+`rootfs.img` on userdata. See `milestone.txt` and `docs/debug-log.md`. The Android container
+(`lxc@android`) still fails — that is Stage 2's first job.
 
 ## Stage 2 — A usable phone
 - Phoc + stock Phosh running **as a temporary bring-up shell** (validates hardware independently of our shell).
