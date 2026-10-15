@@ -1,0 +1,17 @@
+#!/bin/sh
+# Baked into the rescue initrd. One short command does the whole diagnostic
+# pass, so nothing depends on typing long lines through the telnet pipe.
+echo "===== LUMEN DIAG $(cat /proc/uptime | cut -d. -f1)s ====="
+echo "--- metadata mount ---"
+mkdir -p /md 2>/dev/null
+mount /dev/disk/by-partlabel/metadata /md 2>&1 && echo "md_mount=OK" || echo "md_mount=FAIL"
+echo "--- BOOT TRACE (last marker = where it hung) ---"
+if [ -f /md/lumen-trace.log ]; then
+    cat /md/lumen-trace.log
+else
+    echo "NO TRACE FILE (boot never reached the trace mount)"
+    ls -la /md/ 2>&1
+fi
+echo "--- userdata fs ---"
+dumpe2fs -h /dev/disk/by-partlabel/userdata 2>/dev/null | grep -E "Block count|Filesystem state|Filesystem features"
+echo "===== END ====="
