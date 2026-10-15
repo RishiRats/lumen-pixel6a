@@ -336,3 +336,31 @@ Bluetooth is blocked on something simpler: `bluebinder` needs `/dev/vhci` and ou
 `hci_vhci` module (`CONFIG_BT_HCIVHCI` is off). The Android BT HAL *is* running in the container and
 `bluetoothd` is up, so a kernel rebuild with that option should be most of it — batch it with any
 other kernel change.
+
+## 2026-10-15 (night) — camera: how far it got, and the wall it hit
+`droidian-camera` and `gstreamer1.0-droid` are installed, the camera HAL provider
+(`android.hardware.camera.provider@2.7-service-google`) and `camera_service` both run in the
+container, so the pieces exist. Three layers came off before the real blocker:
+
+1. `gst-inspect-1.0 droidcamsrc` said *"No such element"* — the plugin was failing to load, not
+   missing. (`gstreamer1.0-tools` was not installed either; install it before concluding anything.)
+2. Loading it directly gave `library "libandroidicu.so" not found`: ICU moved into the
+   **com.android.i18n apex** in Android 14, and we only extracted `com.android.runtime`.
+   `lumen-android-prepare` now extracts and binds i18n too, which got the plugin to load
+   (`gst-inspect-1.0 droidcamsrc` prints its factory details).
+3. **The wall is Android's linker namespaces, which libhybris does not implement.** Two
+   requirements contradict each other in a single flat search path:
+
+   - vendor libs (`libgui`, `libui`, `libGLES_mali`) need **vendor's** `libc++.so`: only that copy
+     exports `_ZNSt3__113__hash_memoryEPKvm`;
+   - the GSI's `libstagefright.so` needs **system's** `libbinder.so`: only that copy exports
+     `android::checkCallingPermission`, and vendor's shadows it when vendor comes first.
+
+   Vendor-first fixes the first and breaks the second; system-first does the reverse. A merge
+   directory holding just the one overriding library does not help, because the linker resolves by
+   soname and whichever copy loads first wins for the whole process. Note the i18n apex ships its
+   own `libc++.so`, so it must come **after** `/vendor/lib64` in `HYBRIS_LD_LIBRARY_PATH` or it
+   shadows the vendor copy and breaks every vendor library.
+
+   The honest routes from here are a device-specific library set (what a Droidian port ships), or
+   namespace-aware loading in libhybris. Not an ordering tweak.

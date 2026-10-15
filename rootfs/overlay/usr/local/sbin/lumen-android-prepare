@@ -216,11 +216,45 @@ PYX
         mkdir -p /etc/environment.d
         cat > /etc/environment.d/90-lumen-hybris.conf <<ENVEOF
 # written by lumen-android-prepare: where libhybris finds Android's bionic
-HYBRIS_LD_LIBRARY_PATH=$APEXDIR/lib64/bionic:/vendor/lib64:/odm/lib64:/android/system/lib64:/android/system/lib64/vndk-sp
+# ICU sits after the vendor libs on purpose -- see the i18n apex block below.
+HYBRIS_LD_LIBRARY_PATH=$APEXDIR/lib64/bionic:/vendor/lib64:/odm/lib64:/apex/com.android.i18n/lib64:/android/system/lib64:/android/system/lib64/vndk-sp
 ENVEOF
         log "bionic at $APEXDIR/lib64/bionic (HYBRIS_LD_LIBRARY_PATH written)"
     else
         log "WARNING: no bionic in $APEXDIR after mounting the apex payload"
+    fi
+fi
+
+# The i18n apex, for the same reason: ICU moved there in Android 14, so a
+# libhybris client that pulls in anything ICU-flavoured dies with
+#   library "libandroidicu.so" not found
+# (measured with gst-droid's camera plugin, 2026-10-15). It is mounted AFTER
+# /vendor/lib64 in HYBRIS_LD_LIBRARY_PATH, never before: this apex ships its
+# own libc++.so, and if it wins over the vendor's copy then every vendor
+# library fails with
+#   cannot locate symbol "_ZNSt3__113__hash_memoryEPKvm"
+I18N_APEX=/android/system/apex/com.android.i18n.apex
+I18N_PAYLOAD=/var/lumen/i18n-payload.img
+I18N_DIR=/var/lumen/apex-i18n
+if [ -f "$I18N_APEX" ]; then
+    mkdir -p "$I18N_DIR" "$(dirname "$I18N_PAYLOAD")"
+    if [ ! -s "$I18N_PAYLOAD" ]; then
+        if command -v unzip >/dev/null 2>&1; then
+            unzip -p "$I18N_APEX" apex_payload.img > "$I18N_PAYLOAD" 2>/dev/null
+        else
+            python3 - "$I18N_APEX" "$I18N_PAYLOAD" <<'PYI'
+import shutil, sys, zipfile
+with zipfile.ZipFile(sys.argv[1]) as z, open(sys.argv[2], "wb") as out:
+    shutil.copyfileobj(z.open("apex_payload.img"), out)
+PYI
+        fi
+    fi
+    mountpoint -q "$I18N_DIR" || mount -o ro,loop "$I18N_PAYLOAD" "$I18N_DIR" 2>/dev/null
+    if [ -e "$I18N_DIR/lib64/libandroidicu.so" ]; then
+        mkdir -p /apex/com.android.i18n
+        mountpoint -q /apex/com.android.i18n \
+            || mount --bind "$I18N_DIR" /apex/com.android.i18n \
+            && log "ICU bound at /apex/com.android.i18n"
     fi
 fi
 
