@@ -22,24 +22,61 @@
 #   QT_QPA_EGLFS_HIDECURSOR=1
 #       otherwise: "Failed to move cursor on screen DSI1: -14".
 #
-# KNOWN ISSUE: the image appears briefly and the panel then blanks, and what is
-# visible is skewed. dmesg shows
-#     [drm] exynos_crtc_atomic_check: plane-less update is detected, mask=0
-# Google's downstream DPU driver expects a display stack that keeps submitting
-# atomic commits WITH planes (what hwcomposer does). A one-shot KMS client --
-# modetest included, so this is not a Qt bug -- paints once and the panel drops.
-# Fixing this properly most likely needs the vendor display HAL via libhybris.
+# The skew-and-blank of milestone 9 is FIXED (DECISIONS 027). It was three
+# separate defects in Google's downstream DPU, all measured on device:
+#
+#   QT_QPA_EGLFS_KMS_ATOMIC=1
+#       Required, not optional. On the legacy path the driver rejects every
+#       commit ("exynos_crtc_atomic_check: plane-less update is detected") and
+#       the CRTC never gets a plane. With atomic the rejection count is exactly
+#       0 against a cleared ring buffer and decon_enable fires.
+#
+#   decon hibernation off
+#       The DPU drops into panel self-refresh when the compositor idles
+#       (self_refresh_active=1, "DPP #0 (off)") and the panel blanks seconds
+#       after the first frame. That was the "blanks after a moment".
+#
+#   lumen-drm-shim.so
+#       The DPP walks rows at (fb width * 4) and IGNORES pitches[0]. Mesa pads
+#       our 1080-wide buffer to a 4352 stride, so every row drifted 8 px -- the
+#       skew. Proven with a controlled A/B (tools-drm-pitch-ab.c): same pattern,
+#       pitch 4320 clean, pitch 4352 sheared. The shim declares the FB pitch/4
+#       wide (1088) and the plane still crops to 1080, which is what Android's
+#       gralloc does. It also rewrites the fourcc XR24 -> BA24, because the DPP
+#       reads the pixel bytes in reverse: with XR24 declared, black came out
+#       blue and red cyan (all five solid colours matched that rule). With BA24
+#       black is black and white is white.
+#
+# STILL OPEN: the blue accent (#0050ef) renders GREEN. The pixels Qt writes are
+# ordinary XRGB8888 -- read back out of its own scanout buffer, the tile pixel
+# is b0=ef b1=50 b2=00 b3=ff -- and tools-drm-solid.c writing the identical
+# layout with the identical declared format, pitch, size and modifier=0 renders
+# red/green/blue correctly. So the data and the FB description are not the
+# difference; atomic-vs-legacy commits or some plane property (the plane
+# reports color-encoding=BT.601 YCbCr) still has to explain it.
 set -u
 [ "$(id -u)" = 0 ] || { echo "run as root (needs DRM master)"; exit 1; }
+
+ATOMIC=${LUMEN_ATOMIC:-1}
 
 pkill -f "[l]umen-shell-spike" 2>/dev/null
 sleep 1
 echo 4095 > /sys/class/backlight/panel0-backlight/brightness 2>/dev/null
+
+# keep the DPU out of self-refresh, or the panel blanks after the first frame
+HIB=/sys/devices/platform/1c300000.drmdecon/hibernation
+[ -w "$HIB" ] && echo 0 > "$HIB" 2>/dev/null
+
+# build once on the phone:  cc -O2 -shared -fPIC -o $SHIM lumen-drm-shim.c -ldl
+SHIM=/usr/local/lib/lumen-drm-shim.so
+[ -e "$SHIM" ] || SHIM=""
+
 mkdir -p /run/user/0 && chmod 700 /run/user/0
 cd "$(dirname "$0")" || exit 1
 
-exec env \
+exec env ${SHIM:+LD_PRELOAD=$SHIM} \
     __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/50_mesa.json \
+    QT_QPA_EGLFS_KMS_ATOMIC="$ATOMIC" \
     XDG_RUNTIME_DIR=/run/user/0 \
     QT_QPA_PLATFORM=eglfs \
     QT_QPA_EGLFS_INTEGRATION=eglfs_kms \

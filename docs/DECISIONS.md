@@ -409,3 +409,57 @@ amending:
    mixing first, since it is in the vendor blob path and would hit our shell too.
 3. **Patching Droidian's wlroots Android renderer is validation only** — useful to get stock Phosh up
    as a Stage 2 hardware check, but throwaway for Lumen. Do not spend the time unless Phosh is wanted.
+
+### 027 — The display works: three DPU defects fixed, one colour defect open (2026-10-15)
+Milestone 9 left the panel "skewed, and blanking after a moment", and DECISIONS 024/025 guessed the
+hybris composer was the way out. Wrong: the DRM/KMS path works once the DPU is described the way it
+actually behaves. **Our shell now renders on the phone** — tiles, clock, straight geometry, true
+black background. Three independent defects, each proven on device.
+
+**1. Atomic modesetting is mandatory.** On the legacy path Google's driver rejects every commit with
+`exynos_crtc_atomic_check: plane-less update is detected, mask=0x00000000` and the CRTC never gets a
+plane, so nothing is scanned out. `modetest` does the same, legacy *and* `-s` atomic, so this was
+never a Qt bug. With `QT_QPA_EGLFS_KMS_ATOMIC=1` the rejection count is exactly **0** measured
+against a cleared ring buffer, `decon_enable` fires, and the plane carries the FB
+(`plane48: crtc=163 fb=196`). Our launchers defaulted the flag to **0**, which is why every message
+since milestone 9 blamed the hardware.
+
+**2. The blanking was panel self-refresh.** With the pipeline up, the CRTC still read
+`enable=1 active=0 self_refresh_active=1` and `DPP #0 (off)`: the DPU hibernates when the compositor
+goes idle, and the panel goes dark a moment after the first frame. `echo 0 >
+/sys/devices/platform/1c300000.drmdecon/hibernation` gives `active=1 self_refresh_active=0` and
+`DPP #0` on. (`panel_idle` and `idle_delay_ms` were already 0; `hibernation` is the one that matters.)
+
+**3. The skew was the framebuffer pitch.** The DPP walks rows at `fb width * 4` and **ignores
+`pitches[0]`**. The kernel's own dumb allocator gives pitch **4320** for 1080 wide (zero padding),
+but Mesa/llvmpipe pads to **4352** (a 1088-wide row), so every row drifted 8 px. Proven with a
+controlled A/B (`tools-drm-pitch-ab.c`): the same pattern at pitch 4320 renders clean, at pitch 4352
+it shears exactly like the shell did. **Fix:** declare the FB `pitch/4` wide (1088) and let the
+plane's `SRC_W` crop back to 1080 — which is precisely what Android's gralloc + hwcomposer do.
+
+**Also: the DPP reads pixel bytes in reverse.** With XR24 declared, five solid colours mapped as
+black→blue, red→cyan, green→magenta, blue→blue, white→white: that is exactly `displayed(R,G,B) =
+(byte1, byte2, byte3)`, i.e. the hardware wants `[A][R][G][B]` while XRGB8888 sits in memory as
+`[B][G][R][X]`. Declaring the byte-reversed fourcc (**BA24**, advertised by the plane) with ordinary
+XRGB pixels gives correct black, red, green, blue and white from a raw KMS client. Ruled out stale
+**DQE** state from Android's composer HAL by reproducing it on a clean boot with the container never
+started.
+
+1, 2 and the FB rewrites are in `shell/spike-qtwayland/run-on-phone.sh` +
+`shell/spike-qtwayland/lumen-drm-shim.c` (an `LD_PRELOAD` on `drmModeAddFB2`, so no Qt rebuild).
+
+**OPEN — the accent renders green.** With the shim the shell has a true black background and white
+text, but the blue accent `#0050ef` comes out green. This is *not* bad pixel data: reading Qt's own
+scanout buffer back through a PRIME export (`tools-lumen-dump-shim.c`) the tile pixel is
+`b0=ef b1=50 b2=00 b3=ff` — ordinary XRGB8888, the same layout `tools-drm-solid.c` writes. And that
+tool, with the *same* declared fourcc, width, pitch, `modifier=0` and crop, renders red/green/blue
+correctly. So neither the pixels nor the FB description explain it. Remaining suspects, in order:
+the plane's `color-encoding=ITU-R BT.601 YCbCr` / `color-range=YCbCr limited range` properties being
+applied on the atomic path but not the legacy one; and atomic-vs-legacy plane programming generally.
+Next step is to stop comparing photographs and capture the composed output digitally through the
+**Writeback connector** the driver exposes (`card0-Writeback-1`), which makes this an exact
+measurement. Note `BA24` and `RA24` behave identically, so the fourcc's channel order is not a lever
+— the driver maps several fourccs onto one hardware layout.
+
+**Method note:** a true black frame and a dead panel are indistinguishable on OLED. Always confirm a
+colour result with a non-black frame.
