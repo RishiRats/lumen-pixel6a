@@ -200,3 +200,48 @@ frequency table from ECT — 848 MHz … 151 MHz — not from an OPP table), and
 
 **If the pid namespace is ever wanted back**, the only real fix is building `mali_kbase` from
 source (`google-modules/gpu`) with a NULL check, or storing/looking up the pid consistently.
+
+### 023 — Mounting the real vendor must NOT hide Droidian's vendor overlay (2026-10-15)
+With the container finally stable (DECISIONS 022), every vendor HAL was still crash-looping: ~40
+services `restarting`, allocator and composer@2.4 SIGKILLed together every ~5 s. Cause, from logcat:
+
+    F vndservicemanager: Check failed: selinux_status_open(true ) >= 0
+    Abort message: 'Check failed: selinux_status_open(true ) >= 0 '
+
+**This one was self-inflicted.** Droidian's `mount-android.sh:139` mounts `/usr/lib/droid-vendor-overlay`
+over the container's `/vendor`; `lumen-android-prepare` then mounted the real `vendor_a` *on top of it*
+(DECISIONS 021 item 3) and hid it. That overlay is not cosmetic — it carries
+`etc/init/vndservicemanager.rc`, which differs from the stock vendor copy in two decisive ways:
+
+1. it adds `setenv LD_PRELOAD /vendor/lib64/libselinux_stubs.so`. Without it `selinux_status_open()`
+   fails, because selinuxfs is mounted on the **host** (`lsm: capability,selinux`) but not inside the
+   container's mount namespace, so libselinux sees no SELinux. Every vendor HAL needs
+   vndservicemanager for `/dev/vndbinder`, so all of them died with it.
+2. it **drops** the stock rc's `onrestart class_restart main` / `hal` / `early_hal`. With the stock
+   rc, vndservicemanager dying restarts every HAL class — that was the whole ~5 s crash loop, and
+   why allocator and composer were always SIGKILLed in the same millisecond.
+
+**Fix, both in `lumen-android-prepare`:**
+- after mounting `vendor_a`, re-apply Droidian's overlay on top with the same command Droidian uses
+  (`lowerdir=/usr/lib/droid-vendor-overlay:$ROOTFS/vendor`, mounted at `$ROOTFS/vendor`; the lowerdir
+  is resolved before the mount shadows it). The modem rc shadowing (021/022) must run **after** this,
+  because overlayfs resolves its lowerdirs in the underlying filesystem and ignores bind mounts on
+  paths inside them.
+- Droidian packages `lib64/libselinux_stubs.so` as a **0-byte placeholder**; the GSI carries the real
+  ~31 KB library. `LD_PRELOAD` of an empty file does nothing, so bind
+  `/android/system/lib64/libselinux_stubs.so` over the overlay's copy — on the final path, for the
+  same overlayfs reason.
+
+**Result, measured on a clean boot:**
+
+    init.svc.vndservicemanager            running
+    init.svc.vendor.graphics.allocator-default  running
+    init.svc.vendor.hwcomposer-2-4        running
+    19 services running, 0 restarting     (was 0 running, ~40 restarting)
+    android.hardware.graphics.composer@2.1/2.2/2.3/2.4::IComposer/default  registered (lshal)
+    android.hardware.graphics.allocator.IAllocator/default                 registered (AIDL)
+    0 kernel oopses
+
+**Lesson:** before shadowing a Droidian mount, check what Droidian put there. `milestone.txt` already
+noted this overlay "drops libselinux_stubs.so — fine for bring-up, revisit for HALs"; that deferral
+cost a session of chasing the HALs.

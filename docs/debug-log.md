@@ -178,3 +178,23 @@ Method notes worth keeping:
   (`/mnt/vendor_dlkm/lib/modules`).
 - Not the cause, don't chase again: `_find_key: OPP table not found (-19)` at mali probe (Pixel DVFS
   uses ECT, not OPP), and no mali/gpu module parameters exist in `/proc/bootconfig` or `/proc/cmdline`.
+
+## 2026-10-15 — the HAL crash loop was our own vendor mount (DECISIONS 023)
+`vndservicemanager` aborting on `selinux_status_open` took every vendor HAL with it, and the stock
+`vndservicemanager.rc`'s `onrestart class_restart main/hal/early_hal` turned that into a whole-system
+restart loop every ~5 s. Both because our `vendor_a` mount hid Droidian's `/usr/lib/droid-vendor-overlay`.
+
+- **selinuxfs is mounted on the host, not in the container.** `lsm: capability,selinux` and
+  `/sys/fs/selinux` exist on the Debian side; the container's mount namespace has neither, so Android
+  userspace sees SELinux as disabled. Droidian's answer is `LD_PRELOAD=libselinux_stubs.so`, not
+  exposing selinuxfs (which would invite Android init to load sepolicy against an unlabelled host).
+- **overlayfs ignores bind mounts inside its lowerdirs.** Anything bind-shadowed under a path that
+  later becomes an overlay lowerdir silently reverts to the underlying file. Order matters: real
+  vendor → Droidian overlay → then the bind shadows.
+- **Droidian's `libselinux_stubs.so` is a 0-byte placeholder**; the real one is in the GSI at
+  `/android/system/lib64/`. An empty `LD_PRELOAD` fails silently.
+- `getprop | grep -c "init.svc.*restarting"` is the fastest health check for the container.
+- Container restarts after a `lxc-stop -k` do not work yet: Android init exits 11 right after
+  "init second stage started!". Likely the HOST-side `/dev/__properties__` (431 entries) and
+  `/dev/socket` that Droidian's `pre-start.sh` Halium-9 branch creates and binds in — they survive
+  the container and a second init finds a populated property area. Clean boot works every time.

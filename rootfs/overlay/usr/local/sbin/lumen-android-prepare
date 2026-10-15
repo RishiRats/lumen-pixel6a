@@ -40,6 +40,57 @@ else
     log "WARNING: /dev/mapper/vendor_a missing - did the initrd dmsetup super?"
 fi
 
+# --- 1a. put Droidian's vendor overlay back ON TOP of the real vendor --------
+# Droidian's mount-android.sh (line 139) mounts /usr/lib/droid-vendor-overlay
+# over the container's /vendor. Mounting vendor_a above hides it, and that
+# overlay is not cosmetic -- it carries:
+#
+#   * etc/init/vndservicemanager.rc, which adds
+#         setenv LD_PRELOAD /vendor/lib64/libselinux_stubs.so
+#     Without it vndservicemanager aborts with
+#         Check failed: selinux_status_open(true ) >= 0
+#     because selinuxfs is mounted on the host but not inside the container's
+#     mount namespace, so libselinux sees no SELinux. Every vendor HAL needs
+#     vndservicemanager for /dev/vndbinder, so they all crash-loop with it.
+#   * ...and the stock rc ALSO carries
+#         onrestart class_restart main / hal / early_hal
+#     which the override drops. With the stock rc, vndservicemanager dying
+#     restarts every HAL class, which is the ~5 s whole-service-set crash loop
+#     measured on 2026-10-15 (allocator and composer SIGKILLed together).
+#   * lib64/libselinux_stubs.so itself, plus the icu symlinks.
+#
+# lowerdir is resolved before the new mount shadows it, so naming
+# $ROOTFS/vendor as its own lowerdir is correct -- it is what Droidian does.
+OVERLAY=/usr/lib/droid-vendor-overlay
+if [ -d "$OVERLAY" ]; then
+    if grep -q LD_PRELOAD "$ROOTFS/vendor/etc/init/vndservicemanager.rc" 2>/dev/null; then
+        log "vendor overlay already effective (vndservicemanager has LD_PRELOAD)"
+    elif mount -t overlay overlay \
+            -o ro,lowerdir="$OVERLAY:$ROOTFS/vendor" "$ROOTFS/vendor"; then
+        log "re-applied Droidian's vendor overlay over the real vendor"
+    else
+        log "WARNING: could not re-apply the vendor overlay - vndservicemanager will abort"
+    fi
+fi
+
+# Droidian's package ships lib64/libselinux_stubs.so as a 0-BYTE PLACEHOLDER,
+# while the GSI carries the real ~31 KB library. LD_PRELOAD of an empty file
+# does nothing, so vndservicemanager would still abort on selinux_status_open.
+# Bind the real one over it. This has to go on the FINAL path, after the overlay
+# is mounted: overlayfs resolves its lowerdirs in the underlying filesystem and
+# ignores bind mounts on paths inside them.
+STUB=$ROOTFS/vendor/lib64/libselinux_stubs.so
+GSI_STUB=/android/system/lib64/libselinux_stubs.so
+if [ -s "$GSI_STUB" ] && [ -f "$STUB" ] && [ ! -s "$STUB" ]; then
+    if mount --bind "$GSI_STUB" "$STUB"; then
+        log "bound the GSI's real libselinux_stubs.so over Droidian's empty placeholder"
+    else
+        log "WARNING: could not bind libselinux_stubs.so - vndservicemanager will abort"
+    fi
+elif [ -s "$STUB" ]; then
+    log "libselinux_stubs.so already has content, leaving it alone"
+fi
+
 # --- 1b. keep Android init away from the Shannon modem -----------------------
 # With these services enabled the container starts normally and then the SoC
 # resets a few seconds later, while init brings up the modem: the captured
