@@ -19,6 +19,9 @@ Item {
     signal closeRequested()
     signal openSettings()
     signal startRadios()
+    signal brightnessRequested(int value)
+
+    property int brightness: 4095
 
     property bool radiosUp: false
 
@@ -110,8 +113,55 @@ Item {
         }
     }
 
+    Item {   // brightness, 64..4095 (never to zero: that is a black screen
+             // with the backlight still on, which helps nobody)
+        id: brightnessRow
+        anchors { left: parent.left; right: parent.right; top: quick.bottom
+                  leftMargin: 16; rightMargin: 16; topMargin: 16 }
+        height: 38
+
+        Text {
+            id: sunIcon
+            anchors { left: parent.left; verticalCenter: parent.verticalCenter }
+            color: "white"; opacity: 0.7
+            font.pixelSize: 16
+            text: "☀"
+        }
+        Rectangle {   // track
+            id: track
+            anchors { left: sunIcon.right; leftMargin: 12; right: parent.right
+                      verticalCenter: parent.verticalCenter }
+            height: 6
+            color: "#2a2a2a"
+
+            Rectangle {   // fill
+                width: Math.max(6, track.width * (panel.brightness - 64) / (4095 - 64))
+                height: parent.height
+                color: panel.accent
+            }
+            Rectangle {   // handle
+                width: 4; height: 22
+                x: Math.min(track.width - width,
+                            Math.max(0, track.width * (panel.brightness - 64) / (4095 - 64) - 2))
+                anchors.verticalCenter: parent.verticalCenter
+                color: "white"
+            }
+            MouseArea {
+                anchors.fill: parent
+                anchors.margins: -14      // a 6 px track is not a touch target
+                preventStealing: true
+                function apply(x) {
+                    const f = Math.max(0, Math.min(1, x / track.width))
+                    panel.brightnessRequested(Math.round(64 + f * (4095 - 64)))
+                }
+                onPressed: (m) => apply(m.x)
+                onPositionChanged: (m) => apply(m.x)
+            }
+        }
+    }
+
     Text {
-        anchors { left: parent.left; leftMargin: 16; top: quick.bottom; topMargin: 20 }
+        anchors { left: parent.left; leftMargin: 16; top: brightnessRow.bottom; topMargin: 16 }
         color: "white"; opacity: 0.5
         font { pixelSize: 12; letterSpacing: 1 }
         text: list.count > 0 ? "NOTIFICATIONS" : "NO NOTIFICATIONS"
@@ -119,8 +169,8 @@ Item {
 
     ListView {
         id: list
-        anchors { left: parent.left; right: parent.right; top: quick.bottom
-                  topMargin: 44; bottom: parent.bottom; bottomMargin: 36 }
+        anchors { left: parent.left; right: parent.right; top: brightnessRow.bottom
+                  topMargin: 40; bottom: parent.bottom; bottomMargin: 36 }
         clip: true
         spacing: 1
         boundsBehavior: Flickable.StopAtBounds

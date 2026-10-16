@@ -61,6 +61,14 @@ WaylandCompositor {
 
     Connections {
         target: powerManager
+        function onIdleTimeout() {
+            // Blank and lock rather than just dimming: nothing else on the
+            // image ever turns the panel off, and a lit screen flattened a
+            // full battery overnight.
+            comp.panelOpen = false
+            comp.locked = authenticator.available
+            powerManager.setScreenOn(false)
+        }
         function onPowerKeyHeld() {
             if (powerManager.screenOn && !comp.locked)
                 comp.powerMenuOpen = true
@@ -715,6 +723,8 @@ WaylandCompositor {
                 punchWidth: comp.punchWidth
                 battery: sysStatus.battery
                 charging: sysStatus.charging
+                brightness: powerManager.brightness
+                onBrightnessRequested: (value) => powerManager.setBrightness(value)
                 model: notifModel
                 y: comp.panelDragging ? comp.panelDragY : (comp.panelOpen ? 0 : -height)
                 Behavior on y {

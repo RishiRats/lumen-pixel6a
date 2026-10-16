@@ -177,6 +177,17 @@ private slots:
         const bool bluetooth = bluetoothEnabled();
         const bool radios = containerRunning();
 
+        // Keep the charger input limit raised. Lumen never negotiates USB-PD,
+        // so it sits at the 100 mA USB default and the phone discharges while
+        // plugged in. lumen-charge.service sets it at boot, but it was back at
+        // 100000 after a boot with the cable already in, so re-apply it here.
+        if (read(QStringLiteral("/sys/class/power_supply/main-charger/current_max")).toInt()
+            < 1500000) {
+            QFile limit(QStringLiteral("/sys/class/power_supply/main-charger/current_max"));
+            if (limit.open(QIODevice::WriteOnly | QIODevice::Text))
+                limit.write("1500000");
+        }
+
         if (battery == m_battery && charging == m_charging && wifi == m_wifi
             && signal == m_wifiSignal && bluetooth == m_bluetooth && radios == m_radios)
             return;
@@ -430,6 +441,8 @@ class PowerManager : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool screenOn READ screenOn NOTIFY screenOnChanged)
+    Q_PROPERTY(int brightness MEMBER m_brightness NOTIFY brightnessChanged)
+    Q_PROPERTY(int idleSeconds MEMBER m_idleSeconds NOTIFY screenOnChanged)
 public:
     explicit PowerManager(QObject *parent = nullptr) : QObject(parent)
     {
@@ -437,6 +450,18 @@ public:
             qGuiApp->installEventFilter(this);
         m_longPress.setSingleShot(true);
         connect(&m_longPress, &QTimer::timeout, this, &PowerManager::powerKeyHeld);
+
+        // Nothing else on this image turns the screen off: there is no logind
+        // session, no idle daemon, and the kernel has never suspended once
+        // (suspend_stats success=0). Left alone the panel stays lit at full
+        // brightness for ever -- measured at 5 hours on, and a full battery
+        // flat by morning. The shell is the only thing that can do it.
+        m_idle.setSingleShot(true);
+        connect(&m_idle, &QTimer::timeout, this, [this] {
+            if (m_screenOn)
+                emit idleTimeout();
+        });
+        m_idle.start(m_idleSeconds * 1000);
     }
 
     bool screenOn() const { return m_screenOn; }
@@ -451,18 +476,66 @@ public:
         write(QStringLiteral("/sys/class/backlight/panel0-backlight/bl_power"),
               on ? QStringLiteral("0") : QStringLiteral("4"));
         write(QStringLiteral("/sys/class/backlight/panel0-backlight/brightness"),
-              on ? QStringLiteral("4095") : QStringLiteral("0"));
+              on ? QString::number(m_brightness) : QStringLiteral("0"));
+        // Self-refresh is disabled while we render, because it blanks the panel
+        // mid-session (DECISIONS 027). With the screen off there is nothing to
+        // blank, so let the DPU sleep instead of burning power all night.
+        write(QStringLiteral("/sys/devices/platform/1c300000.drmdecon/hibernation"),
+              on ? QStringLiteral("0") : QStringLiteral("1"));
+        if (on)
+            noteActivity();
         emit screenOnChanged();
+    }
+
+    // Something is playing, or the user asked: do not blank.
+    Q_INVOKABLE void keepAwake(bool on)
+    {
+        m_inhibited = on;
+        if (on)
+            m_idle.stop();
+        else
+            m_idle.start(m_idleSeconds * 1000);
+    }
+
+    Q_INVOKABLE void noteActivity()
+    {
+        if (!m_inhibited && m_screenOn)
+            m_idle.start(m_idleSeconds * 1000);
+    }
+
+    // 0..4095, what the panel's backlight takes.
+    Q_INVOKABLE void setBrightness(int value)
+    {
+        m_brightness = qBound(64, value, 4095);
+        if (m_screenOn)
+            write(QStringLiteral("/sys/class/backlight/panel0-backlight/brightness"),
+                  QString::number(m_brightness));
+        emit brightnessChanged();
     }
 
 signals:
     void screenOnChanged();
     void powerKeyPressed();
     void powerKeyHeld();
+    void idleTimeout();
+    void brightnessChanged();
 
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
+        switch (event->type()) {
+        case QEvent::KeyPress:
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseMove:
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::Wheel:
+            noteActivity();
+            break;
+        default:
+            break;
+        }
+
         if (event->type() == QEvent::KeyPress || event->type() == QEvent::KeyRelease) {
             auto *key = static_cast<QKeyEvent *>(event);
             if (isPowerKey(key->key())) {
@@ -497,6 +570,10 @@ private:
     }
 
     QTimer m_longPress;
+    QTimer m_idle;
+    int m_idleSeconds = 90;
+    int m_brightness = 4095;
+    bool m_inhibited = false;
     bool m_screenOn = true;
 };
 
