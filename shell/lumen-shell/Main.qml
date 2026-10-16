@@ -57,12 +57,23 @@ WaylandCompositor {
             }
 
             Home {
+                id: home
                 anchors.fill: parent
+                visible: !appLayer.hasApp
                 clock: comp.clockText
                 date: comp.dateText
                 favorites: comp.favoriteApps
                 letters: appModel.letters()
                 onOpen: (appId) => comp.launch(appId)
+            }
+
+            AppLayer {
+                id: appLayer
+                anchors { left: parent.left; right: parent.right
+                          top: parent.top; bottom: parent.bottom
+                          topMargin: Tokens.statusbarH }
+                apps: comp.openApps
+                current: comp.currentApp
             }
 
             StatusBar {
@@ -79,9 +90,11 @@ WaylandCompositor {
                 id: gestures
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 onSwipeFinished: (which, progress) => {
-                    // Panels land in milestones 3-5; for now the strip proves
-                    // the thirds and the accent light.
-                    console.log("lumen: swipe", which, progress.toFixed(2))
+                    // The launcher, control panel and notification panel land
+                    // in milestones 3-5. Until then a swipe up the middle goes
+                    // home, so an open app is never a trap.
+                    if (which === "launcher" && progress > 0.25)
+                        comp.currentApp = -1
                 }
             }
         }
@@ -120,8 +133,19 @@ WaylandCompositor {
         }
     }
 
+    // ---- open apps --------------------------------------------------------
+    ListModel { id: openAppsModel }
+    readonly property ListModel openApps: openAppsModel
+    property int currentApp: -1
+
     XdgShell {
-        onToplevelCreated: (toplevel, xdgSurface) => roleFix.watch(xdgSurface)
+        onToplevelCreated: (toplevel, xdgSurface) => {
+            roleFix.watch(xdgSurface)
+            toplevel.sendMaximized(Qt.size(win.width, win.height - Tokens.statusbarH))
+            openAppsModel.append({ surf: xdgSurface })
+            comp.currentApp = openAppsModel.count - 1
+            comp.defaultSeat.keyboardFocus = xdgSurface.surface
+        }
         onPopupCreated: (popup, xdgSurface) => roleFix.watch(xdgSurface)
     }
 }
