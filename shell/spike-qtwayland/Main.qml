@@ -374,7 +374,19 @@ WaylandCompositor {
                                 Tile {
                                     required property var modelData
                                     required property int index
+                                    // The layout is recomputed when a tile is
+                                    // added, removed or resized, and for one
+                                    // pass the delegate's index can be past the
+                                    // end of the new list: `cell` is undefined
+                                    // and every binding below throws. That is
+                                    // what filled the log with
+                                    // "Value is undefined and could not be
+                                    // converted to an object" and what made
+                                    // unpinning a tile look like a crash.
                                     readonly property var cell: tiles.cells.list[index]
+                                                                || { r: 0, c: 0, w: 1, h: 1 }
+                                    readonly property bool placed: tiles.cells.list[index] !== undefined
+                                    visible: placed
                                     appId: modelData.id
                                     size: modelData.size
                                     order: cell.r
