@@ -1,6 +1,7 @@
 // Lumen Shell: the phone shell of Lumen OS, and the Wayland compositor it runs
 // on. See docs/lumen-shell-handoff for the design it implements.
 #include "appmodel.h"
+#include "launcher.h"
 #include "shellservices.h"
 
 #include <QFile>
@@ -44,6 +45,8 @@ int main(int argc, char *argv[])
     InputMethodBridge imBridge;
     PointerFromTouch pointerFromTouch;
     ThemeWatch themeWatch;
+    AppModel appModel;
+    Launcher launcher;
 
     QQmlApplicationEngine engine;
     QQmlContext *ctx = engine.rootContext();
@@ -54,6 +57,9 @@ int main(int argc, char *argv[])
     ctx->setContextProperty(QStringLiteral("imBridge"), &imBridge);
     ctx->setContextProperty(QStringLiteral("pointerFromTouch"), &pointerFromTouch);
     ctx->setContextProperty(QStringLiteral("themeWatch"), &themeWatch);
+    ctx->setContextProperty(QStringLiteral("appModel"), &appModel);
+    ctx->setContextProperty(QStringLiteral("launcher"), &launcher);
+    engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     ctx->setContextProperty(QStringLiteral("startTheme"),
                             qEnvironmentVariable("LUMEN_THEME"));
     // The device is 1080x2400; the design is drawn at 400 logical px wide, so

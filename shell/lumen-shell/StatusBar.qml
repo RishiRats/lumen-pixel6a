@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Layouts
 
 // Two solid pills at the top, waybar-style: the clock on the left, network and
 // battery on the right. Display only -- nothing in Lumen Shell is pulled down
@@ -17,18 +18,27 @@ Item {
     property bool charging: false
     property bool micInUse: false
 
+    // The 6a's camera is a hole punch in the middle of this bar. Nothing may
+    // cross the middle band, however long an SSID is -- measured on the
+    // device: "VODAFONE-B410" pushed the right pill under the camera.
+    property real punchWidth: 64
+    readonly property real pillMax: (width - punchWidth) / 2 - Tokens.edge
+
     // A pill: panel with a hairline border, pill radius, ink-muted text.
+    // A pill shrinks its content to fit rather than letting it spill: measured
+    // on device, a long SSID pushed the Wi-Fi icon out through the left edge
+    // and clipped the battery percentage on the right.
     component Pill: Rectangle {
         default property alias content: row.data
-        implicitWidth: row.implicitWidth + Tokens.space3 * 2
+        implicitWidth: Math.min(row.implicitWidth + Tokens.space3 * 2, bar.pillMax)
         implicitHeight: 26
         radius: height / 2
         color: Tokens.c.panel
         border { color: Tokens.c.border; width: Math.max(1, Tokens.strokeHair) }
 
-        Row {
+        RowLayout {
             id: row
-            anchors.centerIn: parent
+            anchors { fill: parent; leftMargin: Tokens.space3; rightMargin: Tokens.space3 }
             spacing: 10
         }
     }
@@ -36,7 +46,6 @@ Item {
     Pill {
         anchors { left: parent.left; leftMargin: Tokens.edge; verticalCenter: parent.verticalCenter }
         Text {
-            anchors.verticalCenter: parent.verticalCenter
             text: bar.clock
             color: Tokens.c.ink
             font { family: Tokens.fontFamily; pixelSize: Tokens.type.module.size
@@ -48,36 +57,42 @@ Item {
         anchors { right: parent.right; rightMargin: Tokens.edge; verticalCenter: parent.verticalCenter }
 
         Rectangle {   // mic in use: an amber dot, no words
-            anchors.verticalCenter: parent.verticalCenter
-            width: 6; height: 6; radius: 3
+            Layout.preferredWidth: 6
+            Layout.preferredHeight: 6
+            radius: 3
             color: Tokens.c.amber
             visible: bar.micInUse
         }
         Icon {
-            anchors.verticalCenter: parent.verticalCenter
             width: 14; height: 14
             name: "wifi"
+            Layout.preferredWidth: 14
+            Layout.preferredHeight: 14
             color: Tokens.c.info
             visible: bar.network !== ""
         }
         Text {
-            anchors.verticalCenter: parent.verticalCenter
             text: bar.network
             color: Tokens.c.inkMuted
             visible: bar.network !== ""
+            // The SSID is the only part that may shrink; everything else keeps
+            // its size, so the icons and the percentage stay intact.
+            elide: Text.ElideRight
+            Layout.fillWidth: true
+            Layout.maximumWidth: implicitWidth
             font { family: Tokens.fontFamily; pixelSize: Tokens.type.module.size
                    weight: Font.Medium }
         }
         Icon {
-            anchors.verticalCenter: parent.verticalCenter
             width: 14; height: 14
             name: bar.charging ? "flash" : "battery"
+            Layout.preferredWidth: 14
+            Layout.preferredHeight: 14
             color: bar.battery <= 10 ? Tokens.c.danger
                  : bar.battery <= 20 ? Tokens.c.amber : Tokens.c.inkMuted
             visible: bar.battery >= 0
         }
         Text {
-            anchors.verticalCenter: parent.verticalCenter
             // The number always stays, whatever the colour says.
             text: bar.battery + "%"
             visible: bar.battery >= 0

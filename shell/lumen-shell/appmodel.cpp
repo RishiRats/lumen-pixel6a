@@ -148,6 +148,31 @@ QHash<int, QByteArray> AppModel::roleNames() const
              { ExecRole, "exec" }, { LetterRole, "letter" }, { MobileRole, "mobile" } };
 }
 
+QStringList AppModel::letters() const
+{
+    QStringList out;
+    for (const AppEntry &e : m_apps) {
+        const QString letter = e.name.left(1).toUpper();
+        if (!letter.isEmpty() && !out.contains(letter))
+            out << letter;
+    }
+    out.sort();
+    return out;
+}
+
+QVariantList AppModel::appsForLetter(const QString &letter) const
+{
+    QVariantList out;
+    for (const AppEntry &e : m_apps) {
+        if (e.name.left(1).toUpper() != letter.toUpper())
+            continue;
+        out << QVariantMap { { QStringLiteral("id"), e.id },
+                             { QStringLiteral("name"), e.name },
+                             { QStringLiteral("icon"), e.icon } };
+    }
+    return out;
+}
+
 QVariantMap AppModel::get(const QString &id) const
 {
     for (const AppEntry &e : m_apps) {

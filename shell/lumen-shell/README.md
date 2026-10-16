@@ -47,6 +47,8 @@ writing one of those words to `/tmp/lumen-theme` switches it live, and
 
 1. **Scaffold** -- done: tokens + icons pipelines, status bar, gesture strip,
    live theme switch, verified against the handoff in Night, Rose and Day.
-2. Home: wallpaper, clock, favourites, A-Z rail.
+2. **Home** -- done: the dusk landscape drawn from the wall-* tokens (sky,
+   moon, 16 stars, three ridges) with the shade fade, the clock and date,
+   favourites with glyph squares, and the A-Z rail with its peek panel.
 3. Launcher: apps, files, run (a hosted terminal client).
 4. Control panel. 5. Notifications. 6. OSD. 7. Lock screen. 8. Motion pass.

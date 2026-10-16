@@ -21,6 +21,8 @@ WaylandCompositor {
             Tokens.theme = startTheme
         grabber.attach(win)
         imBridge.attach(comp)
+        launcher.startSession(comp.socketName)
+        powerManager.setScreenOn(true)   // never start on a dark panel
     }
 
     Timer {
@@ -47,11 +49,20 @@ WaylandCompositor {
             title: "Lumen Shell"
             color: Tokens.c.base
 
-            // Wallpaper arrives in milestone 2; the base colour is what sits
-            // behind everything until then.
-            Rectangle {
+            Wallpaper {
                 anchors.fill: parent
-                color: Tokens.c.base
+                // A picture chosen in Settings replaces the dusk landscape;
+                // GSettings wiring lands with the settings milestone.
+                source: ""
+            }
+
+            Home {
+                anchors.fill: parent
+                clock: comp.clockText
+                date: comp.dateText
+                favorites: comp.favoriteApps
+                letters: appModel.letters()
+                onOpen: (appId) => comp.launch(appId)
             }
 
             StatusBar {
@@ -76,11 +87,36 @@ WaylandCompositor {
         }
     }
 
-    // ---- clock ------------------------------------------------------------
+    // ---- clock and home data ----------------------------------------------
     property string clockText: Qt.formatTime(new Date(), "HH:mm")
+    property string dateText: Qt.formatDate(new Date(), "ddd d MMM")
+
+    // Favourites are a GSettings key in the settings milestone; until then
+    // these are the apps worth having on a phone that exist on the image.
+    readonly property var favoriteDefaults: ["firefox", "org.gnome.Settings",
+                                             "org.gnome.TextEditor", "org.gnome.Console",
+                                             "org.gnome.Calculator", "org.gnome.Weather"]
+    readonly property var favoriteApps: {
+        const out = []
+        for (const id of favoriteDefaults) {
+            const app = appModel.get(id)
+            if (app && app.name)
+                out.push({ id: id, name: app.name, note: "", glyph: "" })
+        }
+        return out
+    }
+
+    function launch(appId) {
+        const app = appModel.get(appId)
+        if (app && app.exec)
+            launcher.launch(app.exec)
+    }
     Timer {
         interval: 10000; running: true; repeat: true; triggeredOnStart: true
-        onTriggered: comp.clockText = Qt.formatTime(new Date(), "HH:mm")
+        onTriggered: {
+            comp.clockText = Qt.formatTime(new Date(), "HH:mm")
+            comp.dateText = Qt.formatDate(new Date(), "ddd d MMM")
+        }
     }
 
     XdgShell {

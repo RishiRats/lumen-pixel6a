@@ -10,6 +10,7 @@ tokens.json through this script, and Tokens.qml is never edited by hand.
 """
 import json
 import pathlib
+import re
 import sys
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -40,6 +41,26 @@ def px(value):
     return int(number) if number == int(number) else number
 
 
+def qml_color(value):
+    """CSS colour -> something Qt's color type accepts.
+
+    Qt parses "#rgb", "#rrggbb" and "#aarrggbb" but NOT CSS rgba(), which it
+    turns into black. Measured on device: the shade and scrim tokens are
+    rgba(), so every theme got a near-black band at the bottom of the
+    wallpaper and Day's dark text vanished into it.
+    """
+    text = str(value).strip()
+    match = re.match(r"rgba?\(([^)]+)\)", text)
+    if not match:
+        return text
+    parts = [p.strip() for p in match.group(1).replace("/", ",").split(",")]
+    r, g, b = (int(float(p)) for p in parts[:3])
+    alpha = float(parts[3]) if len(parts) > 3 else 1.0
+    if alpha <= 1.0:
+        alpha = round(alpha * 255)
+    return "#%02x%02x%02x%02x" % (int(alpha), r, g, b)
+
+
 def qml_map(pairs, indent):
     pad = " " * indent
     body = ",\n".join(f'{pad}"{k}": {v}' for k, v in pairs)
@@ -53,7 +74,7 @@ def main():
 
     colours = []
     for theme in themes:
-        entries = [(camel(t["name"]), f'"{t["value"][theme]}"')
+        entries = [(camel(t["name"]), f'"{qml_color(t["value"][theme])}"')
                    for t in tokens["color"]["tokens"]]
         colours.append((theme, qml_map(entries, 12)))
 

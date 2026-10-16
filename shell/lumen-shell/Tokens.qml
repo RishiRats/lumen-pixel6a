@@ -25,8 +25,8 @@ QtObject {
             "wallFar": "#183632",
             "wallMid": "#11282a",
             "wallNear": "#0b1a1c",
-            "wallStar": "rgba(217, 239, 231, 0.55)",
-            "shade": "rgba(13, 15, 20, 0.78)",
+            "wallStar": "#8cd9efe7",
+            "shade": "#c70d0f14",
             "panel": "#151820",
             "tile": "#1e222c",
             "tilePress": "#272c38",
@@ -41,7 +41,7 @@ QtObject {
             "danger": "#ff8fa3",
             "onDanger": "#22070d",
             "info": "#8fb3ff",
-            "scrim": "rgba(5, 6, 10, 0.55)"
+            "scrim": "#8c05060a"
         }),
         "rose": ({
             "base": "#0b161b",
@@ -51,8 +51,8 @@ QtObject {
             "wallFar": "#3a2738",
             "wallMid": "#241f2e",
             "wallNear": "#121820",
-            "wallStar": "rgba(246, 203, 213, 0.5)",
-            "shade": "rgba(11, 22, 27, 0.78)",
+            "wallStar": "#80f6cbd5",
+            "shade": "#c70b161b",
             "panel": "#102027",
             "tile": "#172b33",
             "tilePress": "#1f3640",
@@ -67,7 +67,7 @@ QtObject {
             "danger": "#ff9d6e",
             "onDanger": "#2a1205",
             "info": "#7fcbe6",
-            "scrim": "rgba(4, 10, 13, 0.55)"
+            "scrim": "#8c040a0d"
         }),
         "light": ({
             "base": "#e7e9ee",
@@ -77,8 +77,8 @@ QtObject {
             "wallFar": "#c3d0da",
             "wallMid": "#a9bccb",
             "wallNear": "#93aab9",
-            "wallStar": "rgba(255, 255, 255, 0)",
-            "shade": "rgba(231, 233, 238, 0.8)",
+            "wallStar": "#00ffffff",
+            "shade": "#cce7e9ee",
             "panel": "#f6f7f9",
             "tile": "#eaecf0",
             "tilePress": "#dde0e7",
@@ -93,7 +93,7 @@ QtObject {
             "danger": "#b0203d",
             "onDanger": "#ffffff",
             "info": "#2a55c9",
-            "scrim": "rgba(20, 23, 32, 0.25)"
+            "scrim": "#40141720"
         })
     })
     // Every colour for the current theme: Tokens.c.accent, Tokens.c.panel ...
