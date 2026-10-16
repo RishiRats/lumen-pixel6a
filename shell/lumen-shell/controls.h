@@ -54,6 +54,11 @@ public:
     explicit Controls(QObject *parent = nullptr) : QObject(parent)
     {
         m_poll.setInterval(5000);
+        // A slow trickle while the panel is closed, so opening it shows real
+        // state immediately instead of catching up afterwards.
+        m_idlePoll.setInterval(30000);
+        connect(&m_idlePoll, &QTimer::timeout, this, &Controls::refresh);
+        m_idlePoll.start();
         connect(&m_poll, &QTimer::timeout, this, &Controls::refresh);
         probe();
         refresh();
@@ -65,8 +70,10 @@ public:
         if (active) {
             refresh();
             m_poll.start();
+            m_idlePoll.stop();
         } else {
             m_poll.stop();
+            m_idlePoll.start();
         }
     }
 
@@ -152,44 +159,52 @@ private:
     void refresh()
     {
         if (m_wifiAvailable) {
-            const QString wifi = capture("nmcli", {"-t", "-f", "WIFI", "general"}).trimmed();
-            if (!wifi.isEmpty())
-                m_wifi = wifi.startsWith(QStringLiteral("enabled"));
+            capture("nmcli", {"-t", "-f", "WIFI", "general"}, [this](const QString &out) {
+                const QString wifi = out.trimmed();
+                if (!wifi.isEmpty())
+                    m_wifi = wifi.startsWith(QStringLiteral("enabled"));
+            });
 
             // The SSID of the active connection, if there is one.
-            const QString act = capture("nmcli", {"-t", "-f", "ACTIVE,SSID", "device", "wifi"});
-            m_wifiName.clear();
-            for (const QString &line : act.split(QLatin1Char('\n'))) {
-                if (line.startsWith(QStringLiteral("yes:"))) {
-                    m_wifiName = line.section(QLatin1Char(':'), 1);
-                    break;
+            capture("nmcli", {"-t", "-f", "ACTIVE,SSID", "device", "wifi"},
+                    [this](const QString &out) {
+                m_wifiName.clear();
+                for (const QString &line : out.split(QLatin1Char('\n'))) {
+                    if (line.startsWith(QStringLiteral("yes:"))) {
+                        m_wifiName = line.section(QLatin1Char(':'), 1);
+                        break;
+                    }
                 }
-            }
+            });
         }
 
         if (m_airplaneAvailable) {
             // Airplane mode is "every radio soft-blocked".
-            const QString list = capture("rfkill", {"-n", "-o", "SOFT"});
-            const QStringList rows = list.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
-            bool any = false, allBlocked = !rows.isEmpty();
-            for (const QString &row : rows) {
-                any = true;
-                if (row.trimmed() != QStringLiteral("blocked"))
-                    allBlocked = false;
-            }
-            m_airplane = any && allBlocked;
+            capture("rfkill", {"-n", "-o", "SOFT"}, [this](const QString &out) {
+                const QStringList rows = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                bool any = false, allBlocked = !rows.isEmpty();
+                for (const QString &row : rows) {
+                    any = true;
+                    if (row.trimmed() != QStringLiteral("blocked"))
+                        allBlocked = false;
+                }
+                m_airplane = any && allBlocked;
+            });
         }
 
         if (m_bluetoothAvailable) {
-            const QString soft = capture("rfkill",
-                                         {"-n", "-o", "SOFT", "list", "bluetooth"}).trimmed();
-            m_bluetooth = !soft.isEmpty() && soft != QStringLiteral("blocked");
+            capture("rfkill", {"-n", "-o", "SOFT", "list", "bluetooth"},
+                    [this](const QString &out) {
+                const QString soft = out.trimmed();
+                m_bluetooth = !soft.isEmpty() && soft != QStringLiteral("blocked");
+            });
         }
 
         if (m_powerProfileAvailable) {
-            const QString p = capture("powerprofilesctl", {"get"}).trimmed();
-            if (!p.isEmpty())
-                m_powerProfile = p;
+            capture("powerprofilesctl", {"get"}, [this](const QString &out) {
+                if (!out.trimmed().isEmpty())
+                    m_powerProfile = out.trimmed();
+            });
         }
 
         emit changed();
@@ -200,18 +215,27 @@ private:
         QProcess::startDetached(program, args);
     }
 
-    static QString capture(const QString &program, const QStringList &args)
+    // Reading state must never block: these run on the GUI thread, and four
+    // waits of up to 1.5s each made the panel take seconds to appear. The
+    // answers arrive later and update the properties then.
+    template <typename Handler>
+    void capture(const QString &program, const QStringList &args, Handler handler)
     {
-        QProcess p;
-        p.start(program, args);
-        if (!p.waitForFinished(1500)) {
-            p.kill();
-            p.waitForFinished(300);   // reap it, or QProcess warns on destruction
-        }
-        return QString::fromUtf8(p.readAllStandardOutput());
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this,
+                [this, p, handler](int, QProcess::ExitStatus) {
+            handler(QString::fromUtf8(p->readAllStandardOutput()));
+            p->deleteLater();
+            emit changed();
+        });
+        connect(p, &QProcess::errorOccurred, this, [p](QProcess::ProcessError) {
+            p->deleteLater();
+        });
+        p->start(program, args);
     }
 
     QTimer m_poll;
+    QTimer m_idlePoll;
 
     bool    m_wifi = false;
     QString m_wifiName;

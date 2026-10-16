@@ -13,6 +13,7 @@ Item {
     signal closeApp(int index)
     signal home()
 
+
     Rectangle {
         id: panel
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom
@@ -47,7 +48,10 @@ Item {
                 delegate: Rectangle {
                     id: row
                     width: ListView.view.width
-                    height: Tokens.rowH
+                    // A window the shell has put away keeps running but is not
+                    // listed (see closeApp in Main.qml).
+                    visible: !model.hidden
+                    height: model.hidden ? 0 : Tokens.rowH
                     radius: Tokens.radiusSm
 
                     // Swipe a card aside to close it. The row follows the
@@ -154,6 +158,7 @@ Item {
                             name: "close"
                             color: selected ? Tokens.c.onAccent : Tokens.c.inkMuted
                         }
+
                         MouseArea {
                             id: closePress
                             anchors.fill: parent

@@ -846,3 +846,30 @@ it would buy resolution and scale controls nobody needs; rotation and night ligh
 that is already queued. Display controls live in Lumen's own control panel instead -- brightness is
 there now (DECISIONS 037's panel), rotation and night light appear when the sensor and gamma paths
 exist.
+
+### 040 — Closing an app puts its window away; the shell never kills it (2026-10-16)
+
+**Decision.** Closing a card asks the app to close and, if the app keeps its window anyway, the
+shell stops showing that window. The process is left running. Tapping the app again brings the same
+window back.
+
+**Why.** A class of GNOME apps -- Calls, Software -- are background services whose window close is
+deliberately a no-op, and the owner pointed out the obvious: **Calls has to stay resident or the
+phone stops receiving calls** (Debian ships `org.gnome.Calls-daemon.desktop` for exactly that). An
+earlier version of this escalated to SIGTERM and then SIGKILL, which would have meant missed calls.
+A phone shell has no business ending a service because its window was dismissed.
+
+Two bugs sat behind the owner's "impossible to close" report, both ours:
+
+- **A card outlived its window.** These apps answer a close by destroying the `xdg_toplevel` while
+  keeping the `wl_surface` alive. The shell only dropped a card when the *surface* was destroyed, so
+  nothing ever happened. `sweepClosedWindows()` now treats a dead toplevel role as a closed window,
+  and runs when a close is asked for and when recents opens.
+- **The watchdog could not find the window it had just asked to close.** It matched on the app id
+  stored in a QML `var` property, which did not compare equal to the live one (the same trap as
+  comparing QObject wrappers handed out by a `ListModel`). Every card now carries a `uid` the shell
+  assigns itself, and nothing downstream depends on string or object identity.
+
+**Consequences.** A second open of a slow app is instant, because the window is still there. An app
+that is genuinely wedged cannot be killed from the UI yet; if that becomes a problem, it belongs in
+a long-press menu on the card, not in the close button.

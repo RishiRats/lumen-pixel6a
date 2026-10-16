@@ -14,6 +14,7 @@ Item {
     property int current: -1
 
     readonly property bool hasApp: current >= 0 && current < apps.count
+                                   && !apps.get(current).hidden
 
     // Clients are told sizes in *their* logical units, which are not ours.
     // The shell's QML runs at QT_SCALE_FACTOR (2.7 here) while the output
@@ -34,7 +35,7 @@ Item {
             id: surfaceItem
             shellSurface: model.surf
             anchors.fill: parent
-            visible: index === root.current
+            visible: index === root.current && !model.hidden
 
             inputEventsEnabled: true
             touchEventsEnabled: !pointerQuirk

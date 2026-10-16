@@ -110,6 +110,7 @@ WaylandCompositor {
                     }
                     onPick: (id) => { comp.setLauncher(false); comp.launch(id) }
                     onCloseRequested: comp.setLauncher(false)
+                    onHome: { comp.currentApp = -1; comp.setLauncher(false) }
                 }
             }
 
@@ -213,6 +214,28 @@ WaylandCompositor {
                     onClearAll: comp.clearNotifications()
                     onAction: (index, key) => comp.invokeNotificationAction(index, key)
                     onDndToggled: (on) => comp.doNotDisturb = on
+                }
+            }
+
+            // "Opening X..." while an app is on its way, so a slow start does
+            // not look like a tap that missed.
+            Rectangle {
+                visible: comp.startingName !== "" && !appLayer.hasApp
+                anchors { horizontalCenter: parent.horizontalCenter
+                          bottom: parent.bottom
+                          bottomMargin: Tokens.gestureH + Tokens.space4 }
+                width: openingText.implicitWidth + Tokens.space6 * 2
+                height: Tokens.touchMin
+                radius: Tokens.radiusPill
+                color: Tokens.c.panel
+                border { width: Tokens.strokeHair; color: Tokens.c.border }
+
+                Text {
+                    id: openingText
+                    anchors.centerIn: parent
+                    text: "Opening " + comp.startingName + "..."
+                    color: Tokens.c.ink
+                    font { family: Tokens.fontFamily; pixelSize: Tokens.type.label.size }
                 }
             }
 
@@ -353,15 +376,48 @@ WaylandCompositor {
         return -1
     }
 
+    // What has been started but has not put a window up yet. Calls takes ~20s
+    // to appear on this hardware, and with nothing on screen to say so the
+    // obvious thing to do is tap again -- which is how the owner ended up with
+    // two of everything.
+    property var starting: ({})
+    property string startingName: ""
+
     function launch(appId) {
         const running = indexOfApp(appId)
         if (running >= 0) {
+            // It may have been put away rather than closed; bring it back.
+            openAppsModel.setProperty(running, "hidden", false)
             currentApp = running
             return
         }
+
+        const since = starting[appId]
+        if (since && Date.now() - since < 30000)
+            return                      // already on its way
+
         const app = appModel.get(appId)
-        if (app && app.exec)
-            launcher.launch(app.exec)
+        if (!app || !app.exec)
+            return
+
+        starting[appId] = Date.now()
+        startingName = app.name || appId
+        startingClear.restart()
+        launcher.launch(app.exec)
+    }
+
+    function noteWindow(appId) {
+        if (!appId)
+            return
+        delete starting[appId]
+        if (startingName !== "" && openAppsModel.count > 0)
+            startingName = ""
+    }
+
+    Timer {   // a start that never produced a window should not block retrying
+        id: startingClear
+        interval: 30000
+        onTriggered: { comp.starting = ({}); comp.startingName = "" }
     }
     Timer {
         interval: 10000; running: true; repeat: true; triggeredOnStart: true
@@ -390,6 +446,8 @@ WaylandCompositor {
     property real recentsProgress: 0
 
     function setRecents(open) {
+        if (open)
+            sweepClosedWindows()
         recentsProgress = open ? 1 : 0
     }
 
@@ -517,37 +575,83 @@ WaylandCompositor {
         const entry = openAppsModel.get(index)
         if (!entry || !entry.surf)
             return
+
+        const uid = entry.uid
+        const appId = entry.surf.toplevel ? (entry.surf.toplevel.appId || "") : ""
         if (entry.surf.toplevel)
             entry.surf.toplevel.sendClose()
 
-        // A polite close is a request, and some apps do not take it: GNOME
-        // Settings keeps its window up, so the card never went away. Give it
-        // three seconds, then end the process -- what the owner meant by
-        // tapping close.
-        pendingClose.push(entry.surf)
-        closeWatch.restart()
+        // Background services -- Calls, Software -- answer a close by throwing
+        // away the xdg_toplevel while keeping the wl_surface alive, so nothing
+        // is ever "destroyed" and the card used to sit there for ever. The
+        // sweep below notices the dead role. The process is left alone on
+        // purpose: Calls has to stay resident or the phone stops receiving
+        // calls.
+        closeWatch.pending = closeWatch.pending.concat([{ "uid": uid, "appId": appId,
+                                                          "asked": Date.now() }])
+        closeWatch.start()
     }
 
-    property var pendingClose: []
-
-    function indexOfSurface(surf) {
-        for (let i = 0; i < openAppsModel.count; i++)
-            if (openAppsModel.get(i).surf === surf)
+    function indexOfUid(uid) {
+        for (let i = 0; i < openAppsModel.count; i++) {
+            const entry = openAppsModel.get(i)
+            if (entry && entry.uid === uid)
                 return i
+        }
         return -1
+    }
+
+    // A window whose toplevel role is gone is a closed window, whatever became
+    // of its surface.
+    function sweepClosedWindows() {
+        for (let i = openAppsModel.count - 1; i >= 0; i--) {
+            const entry = openAppsModel.get(i)
+            if (entry && entry.surf && !entry.surf.toplevel) {
+                openAppsModel.remove(i)
+                if (currentApp === i)
+                    currentApp = -1
+                else if (currentApp > i)
+                    currentApp--
+            }
+        }
+    }
+
+    function hideApp(index) {
+        if (index < 0 || index >= openAppsModel.count)
+            return
+        openAppsModel.setProperty(index, "hidden", true)
+        if (currentApp === index)
+            currentApp = -1
     }
 
     Timer {
         id: closeWatch
-        interval: 3000
+        interval: 1200
+        repeat: true
+        running: false
+        property var pending: []
+
         onTriggered: {
-            for (const surf of comp.pendingClose) {
-                if (comp.indexOfSurface(surf) >= 0 && surf.client) {
-                    console.warn("lumen: close ignored, ending pid", surf.client.processId)
-                    surf.client.kill(15)
+            comp.sweepClosedWindows()
+
+            const still = []
+            for (const item of pending) {
+                const index = comp.indexOfUid(item.uid)
+                if (index < 0)
+                    continue                      // the window went: done
+                if (Date.now() - item.asked > 2500) {
+                    // It still has a live toplevel: it is refusing. Put the
+                    // window away instead of ending the process; tapping the
+                    // app again brings this very window back.
+                    console.warn("lumen:", item.appId, "kept its window; putting it away")
+                    comp.hideApp(index)
+                    continue
                 }
+                still.push(item)
             }
-            comp.pendingClose = []
+            pending = still
+            if (still.length === 0)
+                stop()
         }
     }
 
@@ -586,6 +690,7 @@ WaylandCompositor {
 
     // ---- open apps --------------------------------------------------------
     ListModel { id: openAppsModel }
+    property int uidCounter: 0
     readonly property ListModel openApps: openAppsModel
     property int currentApp: -1
 
@@ -593,8 +698,11 @@ WaylandCompositor {
         onToplevelCreated: (toplevel, xdgSurface) => {
             roleFix.watch(xdgSurface)
             toplevel.sendMaximized(Qt.size(win.width, win.height - Tokens.statusbarH))
-            openAppsModel.append({ surf: xdgSurface })
+            openAppsModel.append({ surf: xdgSurface, hidden: false,
+                                   uid: ++comp.uidCounter })
             comp.currentApp = openAppsModel.count - 1
+            comp.noteWindow(toplevel.appId)
+            toplevel.appIdChanged.connect(function () { comp.noteWindow(toplevel.appId) })
             comp.defaultSeat.keyboardFocus = xdgSurface.surface
         }
         onPopupCreated: (popup, xdgSurface) => roleFix.watch(xdgSurface)

@@ -9,11 +9,12 @@ Item {
 
     property var apps: []            // [{ id, name, icon, hint }]
     property var files: []           // [{ name, path }]
-    property string tab: "apps"      // apps | run | files
+    property string tab: "apps"      // apps | files
     property string query: ""
 
     signal pick(string id)
     signal closeRequested()
+    signal home()                    // the owner asked for this where Run was
 
     // ---- filtering --------------------------------------------------------
     // A subsequence match, like rofi: "tx" matches "Text Editor".
@@ -163,7 +164,7 @@ Item {
                 radius: Tokens.radiusSm
                 color: Tokens.c.tile
                 border { color: Tokens.c.border; width: 1 }
-                visible: launcher.tab !== "run"
+                visible: true   // the Run tab is gone; search applies to both tabs
 
                 Text {
                     anchors { left: parent.left; leftMargin: Tokens.space3
@@ -180,14 +181,18 @@ Item {
                 spacing: Tokens.space2
 
                 Repeater {
+                    // Home takes the slot the Run tab had: a terminal is a
+                    // thing you reach for rarely, home is every other tap.
                     model: [ { key: "apps", label: "Apps" },
-                             { key: "run", label: "Run" },
+                             { key: "home", label: "Home" },
                              { key: "files", label: "Files" } ]
                     Rectangle {
                         width: (content.width - Tokens.space2 * 2) / 3
                         height: Tokens.rowH
                         radius: Tokens.radiusSm
-                        readonly property bool active: launcher.tab === modelData.key
+                        // Home is a button, not a tab: it never looks selected.
+                        readonly property bool active: modelData.key !== "home"
+                                                       && launcher.tab === modelData.key
                         color: active ? Tokens.c.accent : Tokens.c.tile
 
                         Text {
@@ -200,7 +205,14 @@ Item {
                         }
                         MouseArea {
                             anchors.fill: parent
-                            onClicked: { launcher.tab = modelData.key; launcher.query = "" }
+                            onClicked: {
+                                if (modelData.key === "home") {
+                                    launcher.home()
+                                    return
+                                }
+                                launcher.tab = modelData.key
+                                launcher.query = ""
+                            }
                         }
                     }
                 }

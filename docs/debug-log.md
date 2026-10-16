@@ -461,3 +461,28 @@ non-empty yields a truncated PNG.
 - A test script that starts the shell but does not build it will happily run a stale binary: the QML
   is compiled into the executable, so an edited `.qml` on the device changes nothing until
   `cmake --build`.
+
+## The control panel took seconds to open (2026-10-16)
+
+`Controls::refresh()` read Wi-Fi, rfkill and power-profile state with `QProcess::waitForFinished()`
+on the GUI thread -- four waits of up to 1.5s, all of them run from `setActive(true)` the moment the
+panel opened. Every probe is asynchronous now, the properties update as answers arrive, and a slow
+30s poll keeps the state warm while the panel is closed so it opens showing the truth.
+
+## Apps that "cannot be closed", and why the first two fixes failed (2026-10-16)
+
+Chasing this took far more rounds than it should have, so the dead ends are worth recording:
+
+- `surface.client` does not exist on an **XdgSurface**; `client` (and `destinationSize`) live on the
+  `wl_surface` underneath, so `entry.surf.surface.client`. Reading the wrong one gives `undefined`,
+  a pid of 0, and a watchdog that silently queues nothing.
+- Comparing a stored surface object against `model.get(i).surf` does **not** work: a `ListModel`
+  hands out a new wrapper each time. The same applies to a plain string stashed in a `property var`
+  -- the app id queued at close time did not compare equal to the live one. Give each row a `uid`
+  the shell controls and match on that.
+- `pkill -f gnome-calls` over SSH kills the SSH command too, because the pattern matches its own
+  command line. `pkill -f "[g]nome-calls"`.
+- The uinput injector drops taps now and then; a test that taps once and judges the result can be
+  wrong either way. Tap in a loop until a log line proves the press landed, then measure.
+- A test script that starts the shell without building it runs the previous binary. Make the runner
+  build first and refuse to start if the binary is older than the sources.
