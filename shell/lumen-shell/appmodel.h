@@ -1,0 +1,45 @@
+// Installed apps, read from freedesktop .desktop files (the same source GNOME,
+// Phosh and Plasma use), plus an icon provider for QML.
+#pragma once
+
+#include <QAbstractListModel>
+#include <QQuickImageProvider>
+
+struct AppEntry
+{
+    QString id;         // desktop file id without ".desktop", e.g. org.gnome.Calculator
+    QString name;
+    QString icon;       // icon theme name or absolute path
+    QStringList exec;   // argv with field codes removed
+    QString wmClass;    // StartupWMClass, for apps whose window app_id differs from id
+    bool mobile = false;
+};
+
+class AppModel : public QAbstractListModel
+{
+    Q_OBJECT
+public:
+    enum Role { IdRole = Qt::UserRole + 1, NameRole, IconRole, ExecRole, LetterRole, MobileRole };
+
+    explicit AppModel(QObject *parent = nullptr);
+
+    int rowCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    // App by desktop id or window app_id; empty map if unknown.
+    Q_INVOKABLE QVariantMap get(const QString &id) const;
+
+private:
+    QList<AppEntry> m_apps;
+};
+
+// image://icon/<name>          full-colour themed icon
+// image://icon/<name>/white    "-symbolic" variant painted white (tile style),
+//                              falling back to the full-colour icon
+class IconProvider : public QQuickImageProvider
+{
+public:
+    IconProvider() : QQuickImageProvider(QQuickImageProvider::Pixmap) {}
+    QPixmap requestPixmap(const QString &id, QSize *size, const QSize &requestedSize) override;
+};
