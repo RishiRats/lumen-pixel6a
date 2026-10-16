@@ -1,0 +1,16 @@
+<!-- @dsCard group="Shell" height=420 width=560 subtitle="built-in default · follows the theme" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Wallpaper — preview</title></head>
+<body>
+<div id="root" style="display:flex;gap:16px;justify-content:center;padding:12px;background:var(--base)"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  function Frame(p) { return h('div', { style: { position: 'relative', width: 200, height: 380, borderRadius: 24, overflow: 'hidden', flex: 'none' } }, h(T.Wallpaper, p)); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null, h(Frame, {}), h('div', { style: { alignSelf: 'center', font: '500 12px/18px var(--font-mono)', color: 'var(--ink-muted)', maxWidth: 260 } },
+    'Lumen default wallpaper. Switch the theme (Night, Rose, Day) and it recolours with it. A picture chosen in Settings replaces it (src).')));
+</script>
+</body>
+</html>

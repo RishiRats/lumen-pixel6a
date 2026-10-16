@@ -1,0 +1,14 @@
+<!-- @dsCard group="Panels" height=560 subtitle="type to search · switch tabs · Run is a terminal" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Launcher — preview</title></head>
+<body>
+<div id="root" class="lm-wallbg lm-stage-up centre"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null, h(T.Launcher, { tab: 'apps' }), strip(1)));
+</script>
+</body>
+</html>

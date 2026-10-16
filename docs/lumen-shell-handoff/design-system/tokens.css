@@ -1,0 +1,116 @@
+/* Lumen Shell — tokens.css, generated from tokens.json. Theme = <html data-theme="dark|rose|light">. */
+:root, [data-theme="dark"] {
+  --base: #0d0f14;
+  --wall-sky: #0b0e14;
+  --wall-glow: #16302d;
+  --wall-moon: #d9efe7;
+  --wall-far: #183632;
+  --wall-mid: #11282a;
+  --wall-near: #0b1a1c;
+  --wall-star: rgba(217, 239, 231, 0.55);
+  --shade: rgba(13, 15, 20, 0.78);
+  --panel: #151820;
+  --tile: #1e222c;
+  --tile-press: #272c38;
+  --border: #2a2f3b;
+  --outline: #737c95;
+  --ink: #e3e6ee;
+  --ink-muted: #9aa1b4;
+  --accent: #7ee0c3;
+  --on-accent: #0b1a15;
+  --amber: #f2b866;
+  --on-amber: #1e1405;
+  --danger: #ff8fa3;
+  --on-danger: #22070d;
+  --info: #8fb3ff;
+  --scrim: rgba(5, 6, 10, 0.55);
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+[data-theme="rose"] {
+  --base: #0b161b;
+  --wall-sky: #0a141a;
+  --wall-glow: #41243a;
+  --wall-moon: #f6cbd5;
+  --wall-far: #3a2738;
+  --wall-mid: #241f2e;
+  --wall-near: #121820;
+  --wall-star: rgba(246, 203, 213, 0.5);
+  --shade: rgba(11, 22, 27, 0.78);
+  --panel: #102027;
+  --tile: #172b33;
+  --tile-press: #1f3640;
+  --border: #24404b;
+  --outline: #6f8f9b;
+  --ink: #e2ecee;
+  --ink-muted: #98b0b8;
+  --accent: #ec8fa3;
+  --on-accent: #2a0c14;
+  --amber: #e9c46a;
+  --on-amber: #1e1405;
+  --danger: #ff9d6e;
+  --on-danger: #2a1205;
+  --info: #7fcbe6;
+  --scrim: rgba(4, 10, 13, 0.55);
+  --shadow-float: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+[data-theme="light"] {
+  --base: #e7e9ee;
+  --wall-sky: #cfdbe6;
+  --wall-glow: #f5e2cf;
+  --wall-moon: #ffffff;
+  --wall-far: #c3d0da;
+  --wall-mid: #a9bccb;
+  --wall-near: #93aab9;
+  --wall-star: rgba(255, 255, 255, 0);
+  --shade: rgba(231, 233, 238, 0.8);
+  --panel: #f6f7f9;
+  --tile: #eaecf0;
+  --tile-press: #dde0e7;
+  --border: #d0d4dd;
+  --outline: #717889;
+  --ink: #141720;
+  --ink-muted: #4d5466;
+  --accent: #0b6a53;
+  --on-accent: #ffffff;
+  --amber: #8a5200;
+  --on-amber: #ffffff;
+  --danger: #b0203d;
+  --on-danger: #ffffff;
+  --info: #2a55c9;
+  --scrim: rgba(20, 23, 32, 0.25);
+  --shadow-float: 0 10px 28px rgba(20, 23, 32, 0.14);
+}
+:root {
+  --space-1: 4px; /* Icon-to-text gap in bar modules. */
+  --space-2: 8px; /* Gap between toggles, cards, tabs. */
+  --edge: 10px; /* Distance from panels and status pills to the screen edge. */
+  --space-3: 12px; /* Inner padding of toggles, rows and cards. */
+  --space-4: 16px; /* Panel padding. */
+  --space-6: 24px; /* Home side margin; separation between panel sections. */
+  --space-8: 32px; /* Large gaps on home. */
+  --radius-sm: 8px; /* Launcher rows, app glyph squares, tabs, search field, terminal input. */
+  --radius-md: 12px; /* Notification cards, buttons, OSD. */
+  --radius-lg: 16px; /* Panels: control panel, notification panel, launcher. */
+  --radius-pill: 999px; /* Quick toggles, sliders, round buttons, status pills, switches. */
+  --touch-min: 48px; /* Minimum hit target. Round buttons, slider rows, favourite rows and launcher rows are exactly this. */
+  --toggle-h: 56px; /* Quick-toggle pill height. */
+  --row-h: 48px; /* Launcher and drawer rows, the do-not-disturb row. */
+  --key-size: 64px; /* PIN keypad keys on the lock screen. */
+  --rail-w: 28px; /* Width of the A–Z app rail pill on home; its touch strip is 50px wide. */
+  --statusbar-h: 36px; /* Status bar; display only. */
+  --gesture-h: 28px; /* Bottom gesture strip, split in thirds: left = control panel, centre = launcher, right = notifications. */
+  --panel-max: 400px; /* Max panel width. On a portrait phone panels span the width. */
+  --stroke-active: 2px; /* Focus ring, critical-notification border. */
+  --stroke-hair: 1px; /* Panel borders and dividers. */
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+}
+.lock-clock { font-family: var(--font-mono); font-size: 88px; line-height: 84px; font-weight: 700; letter-spacing: -0.06em; } /* Lock-screen clock, centred. */
+.display { font-family: var(--font-mono); font-size: 56px; line-height: 56px; font-weight: 700; letter-spacing: -0.05em; } /* Home clock. One per screen. */
+.title { font-family: var(--font-mono); font-size: 16px; line-height: 22px; font-weight: 700; } /* Panel headers. */
+.pin { font-family: var(--font-mono); font-size: 16px; line-height: 22px; font-weight: 500; } /* Favourite apps on home. */
+.label { font-family: var(--font-mono); font-size: 14px; line-height: 20px; font-weight: 600; } /* Toggle labels, button labels, notification titles. */
+.app { font-family: var(--font-mono); font-size: 14px; line-height: 20px; font-weight: 500; } /* Rows in the launcher (Apps and Files tabs). */
+.body { font-family: var(--font-mono); font-size: 13px; line-height: 19px; font-weight: 400; } /* Notification bodies, settings text. */
+.module { font-family: var(--font-mono); font-size: 13px; line-height: 16px; font-weight: 500; } /* Status-bar values, battery %, OSD value. Tabular so digits don't jitter. */
+.tag { font-family: var(--font-mono); font-size: 11.5px; line-height: 15px; font-weight: 500; } /* App tags, times, toggle subtitles, hints. */
+.term { font-family: var(--font-mono); font-size: 12.5px; line-height: 18px; font-weight: 400; } /* Terminal output and input in the launcher's Run tab. */

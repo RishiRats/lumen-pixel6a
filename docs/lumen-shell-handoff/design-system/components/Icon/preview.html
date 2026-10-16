@@ -1,0 +1,15 @@
+<!-- @dsCard group="Controls" height=80 subtitle="built-in stroke set" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Icon — preview</title></head>
+<body>
+<div id="root" class="lm-wallbg lm-stage" style="gap:16px;align-items:center"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  var names = ['wifi','bluetooth','moon','sun','volume','power','settings','lock','camera','plane','battery','leaf','mic','rotate','bell','search','grid','terminal','folder','file','flash','fingerprint','chevron','close'];
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null, names.map(function (n) { return h('span', { key: n, title: n, style: { color: 'var(--ink)' } }, h(T.Icon, { name: n, size: 22 })); })));
+</script>
+</body>
+</html>

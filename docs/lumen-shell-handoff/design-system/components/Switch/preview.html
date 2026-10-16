@@ -1,0 +1,14 @@
+<!-- @dsCard group="Controls" height=80 -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Switch — preview</title></head>
+<body>
+<div id="root" class="lm-wallbg lm-stage"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+
+  function D(p) { var s = React.useState(p.c); return h(T.Switch, { label: p.l, checked: s[0], onChange: s[1] }); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null, h(D, { c: true, l: 'On' }), h(D, { c: false, l: 'Off' })));
+</script>
+</body>
+</html>

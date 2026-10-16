@@ -1,0 +1,4 @@
+The whole phone: wallpaper, status bar, lock screen or home, the volume pop-up, and whichever panel is open. Use it to prototype screens.
+
+- Provide `open`: `lock` | `pin` | `none` (home) | `launcher` | `controls` | `notifications`, plus `launcherTab` (`apps` | `run` | `files`), `wallpaper` and `lockWallpaper` (picture URLs from Settings), `favorites`, `apps` (everything installed, for the rail and launcher), `rail` (false hides the `AppRail`), `railLetter`, `osd` (`{kind, value}`), `clock`, `date`, `weather`, `battery`, `network`, `notifications`, `lockNotifications`, `onOpen`. `children` replaces home with an app.
+- The gesture strip is split in thirds. Swipe up from the LEFT third for `ControlPanel`, the CENTRE for `Launcher`, the RIGHT third for `NotificationPanel`. The used third lights in `accent`.

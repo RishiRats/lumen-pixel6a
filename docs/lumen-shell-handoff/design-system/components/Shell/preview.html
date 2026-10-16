@@ -1,0 +1,25 @@
+<!-- @dsCard group="Shell" height=1600 width=1300 subtitle="lock · home + volume · launcher: Apps · launcher: Run · control panel · notifications" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Shell — preview</title></head>
+<body>
+<div id="root" style="display:grid;grid-template-columns:repeat(3,412px);gap:24px;justify-content:center;padding:12px;background:var(--base)"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  var notes = [
+    { app: '~/power', urgency: 'critical', time: 'now', title: 'Battery at 9%', body: 'Plug in. Power saver is on.' },
+    { app: '~/mail', time: '2m', title: 'Interview slot confirmed', body: 'Tuesday 10:30, video call.', actions: [{ label: 'Open' }, { label: 'Later' }] },
+    { app: '~/signal', time: '14m', title: 'Mum', body: 'Call when you are free' }
+  ];
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    h(T.Shell, { open: 'lock' }),
+    h(T.Shell, { osd: { kind: 'volume', value: 80 } }),
+    h(T.Shell, { open: 'launcher', launcherTab: 'apps' }),
+    h(T.Shell, { open: 'launcher', launcherTab: 'run' }),
+    h(T.Shell, { open: 'controls', battery: 82 }),
+    h(T.Shell, { open: 'notifications', notifications: notes })));
+</script>
+</body>
+</html>

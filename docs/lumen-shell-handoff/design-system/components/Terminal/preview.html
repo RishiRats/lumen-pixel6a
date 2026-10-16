@@ -1,0 +1,14 @@
+<!-- @dsCard group="Panels" height=470 subtitle="type a command or tap a chip · try help" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Terminal — preview</title></head>
+<body>
+<div id="root" class="lm-wallbg lm-stage-up centre"><div id="t" class="lm-launch lm-surf"></div></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  ReactDOM.createRoot(document.getElementById('t')).render(h(T.Terminal, { history: [{ cmd: 'neofetch' }] }));
+</script>
+</body>
+</html>

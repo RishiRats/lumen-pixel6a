@@ -1,0 +1,14 @@
+<!-- @dsCard group="Shell" height=90 subtitle="normal + mic in use · critical battery" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>StatusBar — preview</title></head>
+<body>
+<div id="root" class="lm-wallbg" style="min-height:100vh"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null, h(T.StatusBar, { clock: '09:41', network: 'oasis', battery: 82, micInUse: true }), h(T.StatusBar, { clock: '23:07', network: '5G', battery: 8, charging: true })));
+</script>
+</body>
+</html>

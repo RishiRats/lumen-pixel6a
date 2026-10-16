@@ -1,0 +1,14 @@
+<!-- @dsCard group="Shell" height=380 subtitle="the only apps on home" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Favorites — preview</title></head>
+<body>
+<div id="root" style="position:relative;height:100vh;overflow:hidden"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null, h(T.Wallpaper, {}), h(T.Favorites, { style: { bottom: 16 } })));
+</script>
+</body>
+</html>

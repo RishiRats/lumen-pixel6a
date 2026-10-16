@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen Shell — preview</title>
+<link rel="stylesheet" href="../design-system/tokens.css">
+<link rel="stylesheet" href="../design-system/components/bundle.css">
+<style>
+  body { margin: 0; background: var(--base); color: var(--ink); font-family: var(--font-mono); }
+  header { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px 20px; background: var(--panel); border-bottom: 1px solid var(--border); }
+  header h1 { font: 700 15px/20px var(--font-mono); margin: 0 12px 0 0; }
+  header .grp { display: flex; gap: 6px; }
+  header button { height: 32px; padding: 0 12px; border-radius: 8px; border: 0; background: var(--tile); color: var(--ink-muted); font: 600 12.5px/1 var(--font-mono); cursor: pointer; }
+  header button.on { background: var(--accent); color: var(--on-accent); }
+  header small { color: var(--ink-muted); font-size: 11.5px; margin-left: auto; }
+  main { display: grid; grid-template-columns: repeat(auto-fill, 412px); gap: 28px 24px; justify-content: center; padding: 24px; }
+  figure { margin: 0; }
+  figcaption { font: 500 12px/16px var(--font-mono); color: var(--ink-muted); margin: 10px 4px 0; }
+  figcaption b { color: var(--ink); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lumen Shell</h1>
+  <div class="grp" id="themes"></div>
+  <small>Everything is interactive: toggles, sliders, PIN pad, rail (drag), launcher tabs, terminal (type <b>help</b>).</small>
+</header>
+<main id="root"></main>
+<script src="vendor/react.production.min.js"></script>
+<script src="vendor/react-dom.production.min.js"></script>
+<script src="../design-system/components/bundle.js"></script>
+<script>
+  var L = window.Lumen, h = React.createElement;
+  var THEMES = [['dark', 'Night'], ['rose', 'Rose'], ['light', 'Day']];
+  var tb = document.getElementById('themes');
+  THEMES.forEach(function (t) {
+    var b = document.createElement('button'); b.textContent = t[1]; b.dataset.t = t[0];
+    b.onclick = function () { document.documentElement.setAttribute('data-theme', t[0]); paint(); };
+    tb.appendChild(b);
+  });
+  function paint() { var cur = document.documentElement.getAttribute('data-theme'); tb.querySelectorAll('button').forEach(function (b) { b.className = b.dataset.t === cur ? 'on' : ''; }); }
+  paint();
+  var notes = [
+    { app: '~/power', urgency: 'critical', time: 'now', title: 'Battery at 9%', body: 'Plug in. Power saver is on.' },
+    { app: '~/mail', time: '2m', title: 'Interview slot confirmed', body: 'Tuesday 10:30, video call.', actions: [{ label: 'Open' }, { label: 'Later' }] },
+    { app: '~/signal', time: '14m', title: 'Mum', body: 'Call when you are free' }
+  ];
+  var SCREENS = [
+    ['Lock', 'fingerprint, counts only', { open: 'lock' }],
+    ['Lock · PIN', 'tap digits', { open: 'pin' }],
+    ['Home', 'favourites + A–Z rail', {}],
+    ['Home · rail peek', 'drag the rail', { railLetter: 'M' }],
+    ['Home · volume OSD', 'hardware keys', { osd: { kind: 'volume', value: 80 } }],
+    ['Launcher · Apps', 'swipe up, centre', { open: 'launcher', launcherTab: 'apps' }],
+    ['Launcher · Run', 'a real terminal', { open: 'launcher', launcherTab: 'run' }],
+    ['Launcher · Files', 'recent files', { open: 'launcher', launcherTab: 'files' }],
+    ['Control panel', 'swipe up, bottom-left', { open: 'controls', battery: 82 }],
+    ['Notifications', 'swipe up, bottom-right', { open: 'notifications', notifications: notes }]
+  ];
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null, SCREENS.map(function (s) {
+    return h('figure', { key: s[0] }, h(L.Shell, s[2]), h('figcaption', null, h('b', null, s[0]), ' · ', s[1]));
+  })));
+</script>
+</body>
+</html>

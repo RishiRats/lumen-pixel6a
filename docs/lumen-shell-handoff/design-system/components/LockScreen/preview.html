@@ -1,0 +1,16 @@
+<!-- @dsCard group="Shell" height=800 width=860 subtitle="tap the fingerprint for the PIN pad · tap digits" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>LockScreen — preview</title></head>
+<body>
+<div id="root" style="display:flex;gap:24px;justify-content:center;padding:12px;background:var(--base)"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+  function strip(lit) { return h('div', { className: 'lm-gesture static', 'aria-hidden': true }, h('i', { className: lit === 0 ? 'lit' : '' }), h('i', { className: 'home' + (lit === 1 ? ' lit' : '') }), h('i', { className: lit === 2 ? 'lit' : '' })); }
+
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    h(T.Shell, { open: 'lock' }),
+    h(T.Shell, { open: 'pin', digits: 2 })));
+</script>
+</body>
+</html>

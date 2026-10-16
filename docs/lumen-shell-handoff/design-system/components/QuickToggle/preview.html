@@ -1,0 +1,16 @@
+<!-- @dsCard group="Panels" height=150 subtitle="with and without menu arrow" -->
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>QuickToggle — preview</title></head>
+<body>
+<div id="root" class="lm-wallbg lm-stage" style="display:grid;grid-template-columns:repeat(2,184px)"></div>
+<script>
+  var T = window.Lumen, h = React.createElement;
+
+  function D(p) { var s = React.useState(p.on); return h(T.QuickToggle, Object.assign({}, p, { on: s[0], subtitle: s[0] ? p.subtitle : 'Off', onToggle: function () { s[1](!s[0]); } })); }
+  ReactDOM.createRoot(document.getElementById('root')).render(h(React.Fragment, null,
+    h(D, { label: 'Wi-Fi', subtitle: 'eduroam', icon: 'wifi', on: true, menu: true }), h(D, { label: 'Bluetooth', subtitle: 'On', icon: 'bluetooth', on: false, menu: true }),
+    h(D, { label: 'Night Light', subtitle: 'Until 07:00', icon: 'moon', on: true }), h(D, { label: 'Airplane', subtitle: 'On', icon: 'plane', on: false })));
+</script>
+</body>
+</html>

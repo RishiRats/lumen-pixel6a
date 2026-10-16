@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 760" preserveAspectRatio="xMidYMid slice">
+<!-- Lumen OS default wallpaper — day. Generated from design-system/tokens.json (wall-* tokens, theme "light"). -->
+<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0.1" stop-color="#cfdbe6"/><stop offset="0.5" stop-color="#f5e2cf"/></linearGradient></defs>
+<rect width="400" height="760" fill="url(#sky)"/><circle cx="38" cy="64" r="1.4" fill="rgba(255, 255, 255, 0)"/><circle cx="92" cy="128" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="150" cy="48" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="214" cy="96" r="1.4" fill="rgba(255, 255, 255, 0)"/><circle cx="262" cy="40" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="330" cy="118" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="372" cy="70" r="1.4" fill="rgba(255, 255, 255, 0)"/><circle cx="60" cy="212" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="120" cy="250" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="188" cy="180" r="1.4" fill="rgba(255, 255, 255, 0)"/><circle cx="248" cy="226" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="352" cy="186" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="24" cy="290" r="1.4" fill="rgba(255, 255, 255, 0)"/><circle cx="210" cy="280" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="170" cy="300" r="0.9" fill="rgba(255, 255, 255, 0)"/><circle cx="96" cy="310" r="1.4" fill="rgba(255, 255, 255, 0)"/>
+<circle cx="318" cy="272" r="18" fill="#ffffff"/>
+<path fill="#c3d0da" d="M0 380 C 40 362 82 318 128 332 S 206 292 256 314 S 338 360 400 338 L400 760 L0 760 Z"/>
+<path fill="#a9bccb" d="M0 446 C 52 420 104 408 156 432 S 246 478 300 446 S 370 410 400 424 L400 760 L0 760 Z"/>
+<path fill="#93aab9" d="M0 520 C 64 494 128 500 190 526 S 302 560 400 506 L400 760 L0 760 Z"/>
+</svg>
