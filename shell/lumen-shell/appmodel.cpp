@@ -160,6 +160,16 @@ QStringList AppModel::letters() const
     return out;
 }
 
+QVariantList AppModel::all() const
+{
+    QVariantList out;
+    for (const AppEntry &e : m_apps)
+        out << QVariantMap { { QStringLiteral("id"), e.id },
+                             { QStringLiteral("name"), e.name },
+                             { QStringLiteral("icon"), e.icon } };
+    return out;
+}
+
 QVariantList AppModel::appsForLetter(const QString &letter) const
 {
     QVariantList out;

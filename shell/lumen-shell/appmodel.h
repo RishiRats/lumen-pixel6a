@@ -31,6 +31,7 @@ public:
     Q_INVOKABLE QVariantMap get(const QString &id) const;
     // For the A-Z rail: which letters have apps, and what is under one.
     Q_INVOKABLE QStringList letters() const;
+    Q_INVOKABLE QVariantList all() const;
     Q_INVOKABLE QVariantList appsForLetter(const QString &letter) const;
 
 private:

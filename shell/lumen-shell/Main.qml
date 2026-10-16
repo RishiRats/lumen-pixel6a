@@ -76,6 +76,34 @@ WaylandCompositor {
                 current: comp.currentApp
             }
 
+            // ---- launcher ------------------------------------------------
+            Item {
+                id: launcherLayer
+                anchors.fill: parent
+                visible: comp.launcherProgress > 0.001
+
+                Rectangle {   // home dims behind an open panel
+                    anchors.fill: parent
+                    color: Tokens.c.scrim
+                    opacity: comp.launcherProgress
+                    MouseArea { anchors.fill: parent; onClicked: comp.setLauncher(false) }
+                }
+
+                Launcher {
+                    id: launcherPanel
+                    anchors.fill: parent
+                    apps: comp.allApps
+                    files: comp.recentFiles
+                    opacity: Math.min(1, comp.launcherProgress * 1.4)
+                    transform: Translate {
+                        // Follows the finger up from the bottom, then settles.
+                        y: (1 - comp.launcherProgress) * launcherLayer.height * 0.9
+                    }
+                    onPick: (id) => { comp.setLauncher(false); comp.launch(id) }
+                    onCloseRequested: comp.setLauncher(false)
+                }
+            }
+
             StatusBar {
                 id: statusBar
                 anchors { left: parent.left; right: parent.right; top: parent.top }
@@ -89,12 +117,20 @@ WaylandCompositor {
             GestureStrip {
                 id: gestures
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                onSwipeStarted: (which) => {
+                    if (which === "launcher")
+                        comp.launcherDragging = true
+                }
+                onSwipeMoved: (which, progress) => {
+                    if (which === "launcher")
+                        comp.launcherProgress = progress
+                }
                 onSwipeFinished: (which, progress) => {
-                    // The launcher, control panel and notification panel land
-                    // in milestones 3-5. Until then a swipe up the middle goes
-                    // home, so an open app is never a trap.
-                    if (which === "launcher" && progress > 0.25)
-                        comp.currentApp = -1
+                    comp.launcherDragging = false
+                    if (which === "launcher")
+                        comp.setLauncher(progress > 0.25)
+                    // The control panel and notifications land in milestones
+                    // 4 and 5.
                 }
             }
         }
@@ -130,6 +166,25 @@ WaylandCompositor {
         onTriggered: {
             comp.clockText = Qt.formatTime(new Date(), "HH:mm")
             comp.dateText = Qt.formatDate(new Date(), "ddd d MMM")
+        }
+    }
+
+    // ---- launcher state ---------------------------------------------------
+    property real launcherProgress: 0     // 0 closed, 1 open; follows the finger
+    property bool launcherDragging: false
+    readonly property var allApps: appModel.all()
+    readonly property var recentFiles: []   // GtkRecentManager wiring comes with the Files tab
+
+    function setLauncher(open) {
+        launcherProgress = open ? 1 : 0
+    }
+
+    Behavior on launcherProgress {
+        enabled: !comp.launcherDragging
+        NumberAnimation {
+            duration: 220
+            // The handoff's settle: a small overshoot.
+            easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
         }
     }
 
