@@ -69,9 +69,12 @@ WaylandCompositor {
 
             AppLayer {
                 id: appLayer
+                // Between the status bar and the gesture strip: the strip is
+                // how you leave the app, so it never sits on top of one.
                 anchors { left: parent.left; right: parent.right
                           top: parent.top; bottom: parent.bottom
-                          topMargin: Tokens.statusbarH }
+                          topMargin: Tokens.statusbarH
+                          bottomMargin: Tokens.gestureH }
                 apps: comp.openApps
                 current: comp.currentApp
             }
@@ -86,7 +89,13 @@ WaylandCompositor {
                     anchors.fill: parent
                     color: Tokens.c.scrim
                     opacity: comp.launcherProgress
-                    MouseArea { anchors.fill: parent; onClicked: comp.setLauncher(false) }
+                    // Leave the gesture strip uncovered: it is how panels are
+                    // swiped away and how recents is reached.
+                    MouseArea {
+                        anchors { left: parent.left; right: parent.right; top: parent.top
+                                  bottom: parent.bottom; bottomMargin: Tokens.gestureH }
+                        onClicked: comp.setLauncher(false)
+                    }
                 }
 
                 Launcher {
@@ -104,6 +113,57 @@ WaylandCompositor {
                 }
             }
 
+            // ---- recents -------------------------------------------------
+            Item {
+                id: recentsLayer
+                anchors.fill: parent
+                visible: comp.recentsProgress > 0.001
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Tokens.c.scrim
+                    opacity: comp.recentsProgress
+                    MouseArea {
+                        anchors { left: parent.left; right: parent.right; top: parent.top
+                                  bottom: parent.bottom; bottomMargin: Tokens.gestureH }
+                        onClicked: comp.setRecents(false)
+                    }
+                }
+
+                Recents {
+                    anchors.fill: parent
+                    apps: comp.openApps
+                    current: comp.currentApp
+                    opacity: Math.min(1, comp.recentsProgress * 1.4)
+                    transform: Translate {
+                        y: (1 - comp.recentsProgress) * recentsLayer.height * 0.9
+                    }
+                    onActivate: (index) => { comp.currentApp = index; comp.setRecents(false) }
+                    onCloseApp: (index) => comp.closeApp(index)
+                    onHome: { comp.currentApp = -1; comp.setRecents(false) }
+                }
+            }
+
+            // ---- back, from either side edge -----------------------------
+            Repeater {
+                model: [ { side: "left" }, { side: "right" } ]
+                MouseArea {
+                    width: 16
+                    height: parent.height - Tokens.statusbarH - Tokens.gestureH
+                    y: Tokens.statusbarH
+                    x: modelData.side === "left" ? 0 : parent.width - width
+                    preventStealing: true
+                    enabled: comp.currentApp >= 0 && comp.launcherProgress < 0.01
+                             && comp.recentsProgress < 0.01
+                    property real startX: 0
+                    onPressed: (m) => startX = m.x
+                    onReleased: (m) => {
+                        if (Math.abs(m.x - startX) > 60)
+                            comp.back()
+                    }
+                }
+            }
+
             StatusBar {
                 id: statusBar
                 anchors { left: parent.left; right: parent.right; top: parent.top }
@@ -117,6 +177,13 @@ WaylandCompositor {
             GestureStrip {
                 id: gestures
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                onSwipeHeld: (which) => {
+                    // Swipe up the middle and rest: recents, not the launcher.
+                    if (which === "launcher") {
+                        comp.launcherProgress = 0
+                        comp.setRecents(true)
+                    }
+                }
                 onSwipeStarted: (which) => {
                     if (which === "launcher")
                         comp.launcherDragging = true
@@ -177,6 +244,37 @@ WaylandCompositor {
 
     function setLauncher(open) {
         launcherProgress = open ? 1 : 0
+        if (open)
+            recentsProgress = 0
+    }
+
+    // ---- recents ----------------------------------------------------------
+    property real recentsProgress: 0
+
+    function setRecents(open) {
+        recentsProgress = open ? 1 : 0
+    }
+
+    function closeApp(index) {
+        const entry = openAppsModel.get(index)
+        if (entry && entry.surf && entry.surf.toplevel)
+            entry.surf.toplevel.sendClose()
+    }
+
+    // Alt+Left is what GTK and browsers take as "back".
+    function back() {
+        const seat = comp.defaultSeat
+        seat.sendKeyEvent(Qt.Key_Alt, true)
+        seat.sendKeyEvent(Qt.Key_Left, true)
+        seat.sendKeyEvent(Qt.Key_Left, false)
+        seat.sendKeyEvent(Qt.Key_Alt, false)
+    }
+
+    Behavior on recentsProgress {
+        NumberAnimation {
+            duration: 220
+            easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
+        }
     }
 
     Behavior on launcherProgress {

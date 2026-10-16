@@ -12,6 +12,7 @@ Item {
     property string active: "none"
 
     signal swipeStarted(string which)
+    signal swipeHeld(string which)        // swipe up and pause: recents
     signal swipeMoved(string which, real progress)   // 0..1 up the screen
     signal swipeFinished(string which, real progress)
 
@@ -46,24 +47,43 @@ Item {
                     anchors.topMargin: -20
                     preventStealing: true
                     property real startY: 0
+                    property bool held: false
+
+                    // Swipe up and rest your thumb: the timer restarts on every
+                    // move, so it only fires once the finger stops.
+                    Timer {
+                        id: holdTimer
+                        interval: 260
+                        onTriggered: {
+                            parent.held = true
+                            strip.swipeHeld(modelData.key)
+                        }
+                    }
 
                     onPressed: (m) => {
+                        held = false
                         startY = m.y
                         strip.active = modelData.key
                         strip.swipeStarted(modelData.key)
                     }
                     onPositionChanged: (m) => {
                         const travel = Math.max(0, startY - m.y)
-                        strip.swipeMoved(modelData.key,
-                                         Math.min(1, travel / (strip.parent.height * 0.4)))
+                        if (!held && travel > 60)
+                            holdTimer.restart()
+                        if (!held)
+                            strip.swipeMoved(modelData.key,
+                                             Math.min(1, travel / (strip.parent.height * 0.4)))
                     }
                     onReleased: (m) => {
-                        const travel = Math.max(0, startY - m.y)
-                        strip.swipeFinished(modelData.key,
-                                            Math.min(1, travel / (strip.parent.height * 0.4)))
+                        holdTimer.stop()
+                        if (!held) {
+                            const travel = Math.max(0, startY - m.y)
+                            strip.swipeFinished(modelData.key,
+                                                Math.min(1, travel / (strip.parent.height * 0.4)))
+                        }
                         strip.active = "none"
                     }
-                    onCanceled: strip.active = "none"
+                    onCanceled: { holdTimer.stop(); strip.active = "none" }
                 }
             }
         }

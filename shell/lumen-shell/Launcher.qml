@@ -38,6 +38,19 @@ Item {
         return out
     }
 
+    // Swipe down anywhere on the panel to put it away, as the brand book says.
+    MouseArea {
+        anchors.fill: panel
+        propagateComposedEvents: true
+        preventStealing: false
+        property real startY: 0
+        onPressed: (m) => { startY = m.y; m.accepted = false }
+        onReleased: (m) => {
+            if (m.y - startY > 60)
+                launcher.closeRequested()
+        }
+    }
+
     Rectangle {
         id: panel
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom
