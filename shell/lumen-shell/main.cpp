@@ -4,8 +4,10 @@
 #include "launcher.h"
 #include "shellservices.h"
 
+#include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 
@@ -37,6 +39,22 @@ int main(int argc, char *argv[])
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("Lumen"));
     app.setApplicationName(QStringLiteral("lumen-shell"));
+
+    // App icons come from Numix Circle (the owner's choice); the shell's own
+    // glyphs stay the built-in stroke set. Qt builds its icon search paths
+    // from XDG_DATA_DIRS, and a system service has none, so they are set here
+    // or every lookup returns null (DECISIONS 036).
+    QStringList iconPaths = QIcon::themeSearchPaths();
+    const QString dataDirs = qEnvironmentVariable("XDG_DATA_DIRS",
+                                                  QStringLiteral("/usr/local/share:/usr/share"));
+    for (const QString &dir : dataDirs.split(QLatin1Char(':'), Qt::SkipEmptyParts))
+        iconPaths << dir + QStringLiteral("/icons");
+    iconPaths << QDir::homePath() + QStringLiteral("/.local/share/icons");
+    iconPaths.removeDuplicates();
+    QIcon::setThemeSearchPaths(iconPaths);
+    QIcon::setThemeName(qEnvironmentVariable("LUMEN_ICON_THEME",
+                                             QStringLiteral("Numix-Circle")));
+    QIcon::setFallbackThemeName(QStringLiteral("hicolor"));
 
     SysStatus sysStatus;
     PowerManager powerManager;

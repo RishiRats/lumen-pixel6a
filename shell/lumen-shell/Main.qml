@@ -101,7 +101,8 @@ WaylandCompositor {
         for (const id of favoriteDefaults) {
             const app = appModel.get(id)
             if (app && app.name)
-                out.push({ id: id, name: app.name, note: "", glyph: "" })
+                out.push({ id: id, name: app.name, icon: app.icon || "",
+                           note: "", glyph: "" })
         }
         return out
     }

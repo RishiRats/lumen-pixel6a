@@ -766,3 +766,23 @@ one above: inject a tap with `lumen-touch tap X Y` and compare screenshots.
 Firefox also needs phone prefs (`/usr/lib/firefox/defaults/pref/lumen-mobile.js` and the profile's
 `user.js`): a mobile user agent, so pages are not laid out for a desktop at 540 CSS px (YouTube now
 serves its mobile site), and `zoom.defaultPercent` 140.
+
+### 036 — App icons come from Numix Circle; the shell's own glyphs do not (2026-10-16)
+
+The handoff's brand book allows only the built-in stroke set ("only the built-in icon style … no
+emoji") and draws apps as lettered tiles. The owner chose Numix Circle for **app** icons, so:
+
+- **App entries** (home favourites, the rail's peek, and the launcher when it lands) show the app's
+  own icon from `numix-icon-theme-circle` (GPL-3, packaged, 25.01.31-1). A lettered tile is still the
+  fallback when a `.desktop` entry has no icon that resolves, so a missing icon never leaves a blank.
+- **The shell's own glyphs** — status bar, toggles, OSD, lock screen — stay the built-in 24-unit
+  stroke icons generated from the handoff. The rule in the brand book still holds for everything the
+  shell draws about itself; it is only app identity that comes from the icon theme.
+
+Set `LUMEN_ICON_THEME` to override (e.g. `Numix-Circle-Light`, or `hicolor` for the plain set).
+
+**Qt needs its icon search paths set explicitly.** It builds them from `XDG_DATA_DIRS`, and a systemd
+service has none, so `QIcon::themeSearchPaths()` is just `(":/icons")` and every lookup returns null
+— every icon silently blank. The shell sets them from the XDG defaults at startup. Rendering also
+needs `qt6-svg-plugins`: without it Qt has no SVG image format at all and every themed icon fails,
+which is not obvious from the error (there isn't one).

@@ -103,17 +103,31 @@ Item {
                                   verticalCenter: parent.verticalCenter }
                         spacing: Tokens.space3
 
-                        Rectangle {
-                            width: 26; height: 26; radius: Tokens.radiusSm
+                        Item {
+                            width: 26; height: 26
                             anchors.verticalCenter: parent.verticalCenter
-                            color: index === 0 ? Tokens.c.onAccent : Tokens.c.tile
-                            Text {
-                                anchors.centerIn: parent
-                                text: modelData.name.charAt(0).toUpperCase()
-                                color: index === 0 ? Tokens.c.accent : Tokens.c.ink
-                                font { family: Tokens.fontFamily
-                                       pixelSize: Tokens.type.tag.size
-                                       weight: Font.DemiBold }
+
+                            Image {
+                                id: peekIcon
+                                anchors.fill: parent
+                                source: modelData.icon ? "image://icon/" + modelData.icon : ""
+                                sourceSize: Qt.size(52, 52)
+                                smooth: true
+                                visible: status === Image.Ready
+                            }
+                            Rectangle {
+                                anchors.fill: parent
+                                visible: !peekIcon.visible
+                                radius: Tokens.radiusSm
+                                color: index === 0 ? Tokens.c.onAccent : Tokens.c.tile
+                                Text {
+                                    anchors.centerIn: parent
+                                    text: modelData.name.charAt(0).toUpperCase()
+                                    color: index === 0 ? Tokens.c.accent : Tokens.c.ink
+                                    font { family: Tokens.fontFamily
+                                           pixelSize: Tokens.type.tag.size
+                                           weight: Font.DemiBold }
+                                }
                             }
                         }
                         Text {

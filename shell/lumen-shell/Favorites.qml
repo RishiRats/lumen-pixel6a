@@ -22,20 +22,37 @@ Column {
                 anchors { left: parent.left; verticalCenter: parent.verticalCenter }
                 spacing: Tokens.space3
 
-                Rectangle {
+                // The app's own icon (Numix Circle); the lettered tile is the
+                // fallback when a .desktop entry has no icon we can resolve.
+                Item {
                     width: 32; height: 32
-                    radius: Tokens.radiusSm
-                    color: press.pressed ? Tokens.c.tilePress : Tokens.c.tile
-                    border { color: Tokens.c.border; width: 1 }
                     anchors.verticalCenter: parent.verticalCenter
 
-                    Text {
-                        anchors.centerIn: parent
-                        text: modelData.glyph || modelData.name.charAt(0).toUpperCase()
-                        color: Tokens.c.ink
-                        font { family: Tokens.fontFamily
-                               pixelSize: Tokens.type.label.size
-                               weight: Font.DemiBold }
+                    Image {
+                        id: appIcon
+                        anchors.fill: parent
+                        source: modelData.icon ? "image://icon/" + modelData.icon : ""
+                        sourceSize: Qt.size(64, 64)
+                        smooth: true
+                        visible: status === Image.Ready
+                        opacity: press.pressed ? 0.7 : 1
+                    }
+
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: !appIcon.visible
+                        radius: Tokens.radiusSm
+                        color: press.pressed ? Tokens.c.tilePress : Tokens.c.tile
+                        border { color: Tokens.c.border; width: 1 }
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: modelData.glyph || modelData.name.charAt(0).toUpperCase()
+                            color: Tokens.c.ink
+                            font { family: Tokens.fontFamily
+                                   pixelSize: Tokens.type.label.size
+                                   weight: Font.DemiBold }
+                        }
                     }
                 }
 
