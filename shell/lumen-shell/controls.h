@@ -204,8 +204,10 @@ private:
     {
         QProcess p;
         p.start(program, args);
-        if (!p.waitForFinished(1500))
+        if (!p.waitForFinished(1500)) {
             p.kill();
+            p.waitForFinished(300);   // reap it, or QProcess warns on destruction
+        }
         return QString::fromUtf8(p.readAllStandardOutput());
     }
 

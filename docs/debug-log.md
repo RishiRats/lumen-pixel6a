@@ -440,3 +440,24 @@ because the basic loop does not spin. See DECISIONS 037.
 Also: the screenshot watcher's trigger file is `/tmp/lumen-shot-request`, not `/tmp/lumen-shot`, and
 a shot has to be copied only once its size has stopped changing -- copying as soon as the file is
 non-empty yields a truncated PNG.
+
+## Notification panel gotchas (2026-10-16)
+
+- **`signal dndChanged(bool)` will not load.** A `property bool dnd` already generates `dndChanged`,
+  so declaring the signal is "Duplicate signal name: invalid override of property change signal",
+  and the whole component becomes unavailable (`Type NotificationPanel unavailable`). The request
+  signal is `dndToggled`; the same trap waits for any `signal xChanged` next to `property x`.
+- **A `ListModel` mangles nested arrays of objects.** Appending `{ actions: [{key, label}, ...] }`
+  and reading it back in a Repeater gives `Cannot read property 'label' of undefined`. The action
+  buttons travel as `JSON.stringify`'d text and are parsed in the delegate.
+- **Newest at the bottom is the plain direction.** The launcher reverses its list with
+  `verticalLayoutDirection: BottomToTop` because it selects upward, but the notification list is
+  appended to, so reversing it put the newest on top -- the opposite of the handoff. Plain
+  direction plus `positionViewAtEnd()`.
+- The shell can only claim `org.freedesktop.Notifications` once the launcher's private session bus
+  is up, so registration hangs off `Launcher::sessionBusReady`. To send a test notification from a
+  shell prompt, that bus is the newest `/tmp/dbus-*`:
+  `DBUS_SESSION_BUS_ADDRESS="unix:path=$(ls -t /tmp/dbus-* | head -1)" gdbus call ...`.
+- A test script that starts the shell but does not build it will happily run a stale binary: the QML
+  is compiled into the executable, so an edited `.qml` on the device changes nothing until
+  `cmake --build`.

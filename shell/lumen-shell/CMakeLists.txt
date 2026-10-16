@@ -30,6 +30,9 @@ qt_add_qml_module(lumen-shell
         ControlPanel.qml
         ControlTile.qml
         ControlSlider.qml
+        NotificationPanel.qml
+        NotificationCard.qml
+        Banner.qml
 )
 
 # Clearing a wl_surface's role needs one private Qt member (SurfaceRoleFix in

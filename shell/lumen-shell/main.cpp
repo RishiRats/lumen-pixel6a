@@ -11,6 +11,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QDBusConnection>
 
 #include <csignal>
 
@@ -75,6 +76,8 @@ int main(int argc, char *argv[])
     AppModel appModel;
     Launcher launcher;
     Controls controls;
+    NotificationServer notifier;
+    new NotificationAdaptor(&notifier);   // owned by the server
 
     QQmlApplicationEngine engine;
     QQmlContext *ctx = engine.rootContext();
@@ -88,6 +91,7 @@ int main(int argc, char *argv[])
     ctx->setContextProperty(QStringLiteral("appModel"), &appModel);
     ctx->setContextProperty(QStringLiteral("launcher"), &launcher);
     ctx->setContextProperty(QStringLiteral("controls"), &controls);
+    ctx->setContextProperty(QStringLiteral("notifications"), &notifier);
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     ctx->setContextProperty(QStringLiteral("startTheme"),
                             qEnvironmentVariable("LUMEN_THEME"));
@@ -99,6 +103,22 @@ int main(int argc, char *argv[])
                             qEnvironmentVariableIsSet("LUMEN_FPS_TEST"));
     ctx->setContextProperty(QStringLiteral("outputScale"),
                             qEnvironmentVariable("LUMEN_OUTPUT_SCALE", QStringLiteral("2")).toInt());
+
+    // Apps talk to org.freedesktop.Notifications on the shell's own session
+    // bus, so the name can only be claimed once that bus exists.
+    QObject::connect(&launcher, &Launcher::sessionBusReady, &app,
+                     [&notifier](const QString &address) {
+        auto bus = QDBusConnection::connectToBus(address, QStringLiteral("lumen-session"));
+        if (!bus.isConnected()) {
+            qWarning("lumen: cannot reach the app session bus for notifications");
+            return;
+        }
+        if (!bus.registerObject(QStringLiteral("/org/freedesktop/Notifications"), &notifier)
+            || !bus.registerService(QStringLiteral("org.freedesktop.Notifications"))) {
+            qWarning("lumen: could not own org.freedesktop.Notifications: %s",
+                     qPrintable(bus.lastError().message()));
+        }
+    });
 
     engine.loadFromModule("LumenShell", "Main");
     return engine.rootObjects().isEmpty() ? 1 : app.exec();

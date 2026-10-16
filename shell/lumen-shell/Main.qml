@@ -183,6 +183,47 @@ WaylandCompositor {
                 onTriggered: comp.takeScreenshot()
             }
 
+            // ---- notifications -------------------------------------------
+            Item {
+                id: notifyLayer
+                anchors.fill: parent
+                visible: comp.notifyProgress > 0.001
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Tokens.c.scrim
+                    opacity: comp.notifyProgress
+                    MouseArea {
+                        anchors { left: parent.left; right: parent.right; top: parent.top
+                                  bottom: parent.bottom; bottomMargin: Tokens.gestureH }
+                        onClicked: comp.setNotifications(false)
+                    }
+                }
+
+                NotificationPanel {
+                    anchors.fill: parent
+                    layer.enabled: comp.notifyProgress > 0 && comp.notifyProgress < 1
+                    items: comp.notifyModel
+                    dnd: comp.doNotDisturb
+                    now: comp.nowMs
+                    transform: Translate {
+                        y: (1 - comp.notifyProgress) * notifyLayer.height * 0.9
+                    }
+                    onDismiss: (index) => comp.dismissNotification(index)
+                    onClearAll: comp.clearNotifications()
+                    onAction: (index, key) => comp.invokeNotificationAction(index, key)
+                    onDndToggled: (on) => comp.doNotDisturb = on
+                }
+            }
+
+            // A banner sits above everything but the status bar.
+            Banner {
+                id: banner
+                anchors { left: parent.left; right: parent.right; top: parent.top
+                          bottom: parent.bottom }
+                onOpened: { hide(); comp.setNotifications(true) }
+            }
+
             // ---- back, from either side edge -----------------------------
             Repeater {
                 model: [ { side: "left" }, { side: "right" } ]
@@ -224,14 +265,15 @@ WaylandCompositor {
                     }
                 }
                 onSwipeStarted: (which) => {
-                    if (which === "launcher" || which === "controls")
-                        comp.launcherDragging = true
+                    comp.launcherDragging = true
                 }
                 onSwipeMoved: (which, progress) => {
                     if (which === "launcher")
                         comp.launcherProgress = progress
                     else if (which === "controls")
                         comp.controlsProgress = progress
+                    else if (which === "notifications")
+                        comp.notifyProgress = progress
                 }
                 onSwipeFinished: (which, progress) => {
                     comp.launcherDragging = false
@@ -239,7 +281,8 @@ WaylandCompositor {
                         comp.setLauncher(progress > 0.25)
                     else if (which === "controls")
                         comp.setControls(progress > 0.25)
-                    // Notifications land in milestone 5.
+                    else if (which === "notifications")
+                        comp.setNotifications(progress > 0.25)
                 }
             }
         }
@@ -338,6 +381,7 @@ WaylandCompositor {
         launcherProgress = open ? 1 : 0
         if (open) {
             recentsProgress = 0
+            notifyProgress = 0
             setControls(false)
         }
     }
@@ -347,6 +391,106 @@ WaylandCompositor {
 
     function setRecents(open) {
         recentsProgress = open ? 1 : 0
+    }
+
+    // ---- notifications ----------------------------------------------------
+    ListModel { id: notifyModelStore }
+    readonly property ListModel notifyModel: notifyModelStore
+    property real notifyProgress: 0
+    property bool doNotDisturb: false
+    property double nowMs: Date.now()      // ticked so the card ages read right
+
+    function setNotifications(open) {
+        notifyProgress = open ? 1 : 0
+        if (open) {
+            nowMs = Date.now()
+            launcherProgress = 0
+            recentsProgress = 0
+            setControls(false)
+        }
+    }
+
+    function indexOfNotification(id) {
+        for (let i = 0; i < notifyModelStore.count; i++)
+            if (notifyModelStore.get(i).nid === id)
+                return i
+        return -1
+    }
+
+    function dismissNotification(index) {
+        const entry = notifyModelStore.get(index)
+        if (!entry)
+            return
+        notifyModelStore.remove(index)
+        // reason 2: dismissed by the user.
+        notifications.close(entry.nid, 2)
+    }
+
+    function clearNotifications() {
+        while (notifyModelStore.count > 0) {
+            const entry = notifyModelStore.get(0)
+            notifyModelStore.remove(0)
+            notifications.close(entry.nid, 2)
+        }
+    }
+
+    function invokeNotificationAction(index, key) {
+        const entry = notifyModelStore.get(index)
+        if (!entry)
+            return
+        notifications.invokeAction(entry.nid, key)
+        dismissNotification(index)
+    }
+
+    Connections {
+        target: notifications
+
+        function onReceived(id, appName, icon, summary, body, urgency, isTransient,
+                            expireTimeout, actions) {
+            // The spec's actions are a flat list: key, label, key, label...
+            // "default" is what a tap on the body means, not a button.
+            const buttons = []
+            for (let i = 0; i + 1 < actions.length; i += 2) {
+                if (actions[i] !== "default")
+                    buttons.push({ "key": actions[i], "label": actions[i + 1] })
+            }
+
+            if (!isTransient) {
+                const entry = {
+                    "nid": id, "appName": appName || "system", "summary": summary,
+                    "body": body, "urgency": urgency, "stamp": Date.now(),
+                    // A ListModel turns a nested array of objects into
+                    // something a Repeater cannot read back, so the buttons
+                    // travel as text and are parsed in the delegate.
+                    "actionsJson": JSON.stringify(buttons)
+                }
+                const existing = comp.indexOfNotification(id)
+                if (existing >= 0)
+                    notifyModelStore.set(existing, entry)
+                else
+                    notifyModelStore.append(entry)
+            }
+
+            // Do not disturb keeps the list but holds the banner back, and a
+            // banner over the open panel would be silly.
+            if (!comp.doNotDisturb && comp.notifyProgress < 0.5)
+                banner.show(appName || "system", summary, body, urgency)
+        }
+
+        function onClosed(id, reason) {
+            const index = comp.indexOfNotification(id)
+            // reason 2 is the shell's own dismissal, already removed above.
+            if (index >= 0 && reason !== 2)
+                notifyModelStore.remove(index)
+        }
+    }
+
+    Timer {   // keeps "14m" honest while the panel is open
+        interval: 30000
+        repeat: true
+        running: comp.notifyProgress > 0.5
+        triggeredOnStart: true
+        onTriggered: comp.nowMs = Date.now()
     }
 
     // ---- control panel ----------------------------------------------------
@@ -363,6 +507,7 @@ WaylandCompositor {
         if (open) {
             launcherProgress = 0
             recentsProgress = 0
+            notifyProgress = 0
         }
         // Only poll the services while the panel is on screen.
         controls.setActive(open)
@@ -413,6 +558,14 @@ WaylandCompositor {
         seat.sendKeyEvent(Qt.Key_Left, true)
         seat.sendKeyEvent(Qt.Key_Left, false)
         seat.sendKeyEvent(Qt.Key_Alt, false)
+    }
+
+    Behavior on notifyProgress {
+        enabled: !comp.launcherDragging
+        NumberAnimation {
+            duration: 140
+            easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
+        }
     }
 
     Behavior on recentsProgress {

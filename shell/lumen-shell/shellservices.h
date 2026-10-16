@@ -52,14 +52,13 @@ public:
                 const QString &summary, const QString &body, const QStringList &actions,
                 const QVariantMap &hints, int expireTimeout)
     {
-        Q_UNUSED(actions)
         const uint id = replacesId ? replacesId : ++m_lastId;
         // "transient" notifications (progress bars and the like) are not for a
         // notification list; the spec says not to persist them.
         const bool transient = hints.value(QStringLiteral("transient")).toBool();
         emit received(id, appName, appIcon, summary, body,
                       hints.value(QStringLiteral("urgency"), 1).toInt(), transient,
-                      expireTimeout);
+                      expireTimeout, actions);
         return id;
     }
 
@@ -83,8 +82,10 @@ public:
 
 signals:
     // to the shell's QML
+    // `actions` is the spec's flat list: key, label, key, label...
     void received(uint id, const QString &appName, const QString &icon, const QString &summary,
-                  const QString &body, int urgency, bool transient, int expireTimeout);
+                  const QString &body, int urgency, bool transient, int expireTimeout,
+                  const QStringList &actions);
     void closed(uint id, int reason);
     // on the bus, as the spec requires
     void NotificationClosed(uint id, uint reason);
