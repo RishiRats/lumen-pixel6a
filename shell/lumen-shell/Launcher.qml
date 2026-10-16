@@ -103,6 +103,8 @@ Item {
                                 source: modelData.icon ? "image://icon/" + modelData.icon : ""
                                 sourceSize: Qt.size(52, 52)
                                 smooth: true
+                                asynchronous: true
+                                cache: true
                                 visible: status === Image.Ready
                             }
                             Rectangle {

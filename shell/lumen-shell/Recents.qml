@@ -70,6 +70,8 @@ Item {
                             source: appId ? "image://icon/" + appId : ""
                             sourceSize: Qt.size(52, 52)
                             smooth: true
+                            asynchronous: true
+                            cache: true
                         }
                         Text {
                             anchors.verticalCenter: parent.verticalCenter

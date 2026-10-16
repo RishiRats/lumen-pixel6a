@@ -53,7 +53,7 @@ Item {
                     // move, so it only fires once the finger stops.
                     Timer {
                         id: holdTimer
-                        interval: 260
+                        interval: 170
                         onTriggered: {
                             parent.held = true
                             strip.swipeHeld(modelData.key)
@@ -68,7 +68,7 @@ Item {
                     }
                     onPositionChanged: (m) => {
                         const travel = Math.max(0, startY - m.y)
-                        if (!held && travel > 60)
+                        if (!held && travel > 40)
                             holdTimer.restart()
                         if (!held)
                             strip.swipeMoved(modelData.key,

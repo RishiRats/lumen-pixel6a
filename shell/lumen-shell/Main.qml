@@ -103,7 +103,6 @@ WaylandCompositor {
                     anchors.fill: parent
                     apps: comp.allApps
                     files: comp.recentFiles
-                    opacity: Math.min(1, comp.launcherProgress * 1.4)
                     transform: Translate {
                         // Follows the finger up from the bottom, then settles.
                         y: (1 - comp.launcherProgress) * launcherLayer.height * 0.9
@@ -134,7 +133,6 @@ WaylandCompositor {
                     anchors.fill: parent
                     apps: comp.openApps
                     current: comp.currentApp
-                    opacity: Math.min(1, comp.recentsProgress * 1.4)
                     transform: Translate {
                         y: (1 - comp.recentsProgress) * recentsLayer.height * 0.9
                     }
@@ -223,7 +221,28 @@ WaylandCompositor {
         return out
     }
 
+    // One window per app, like a phone. GTK reports app_id as the desktop id,
+    // so a second tap on an app that is already open switches to it instead of
+    // starting another copy.
+    function indexOfApp(appId) {
+        for (let i = 0; i < openAppsModel.count; ++i) {
+            const entry = openAppsModel.get(i)
+            const toplevel = entry && entry.surf ? entry.surf.toplevel : null
+            if (!toplevel)
+                continue
+            const id = toplevel.appId || ""
+            if (id === appId || id.toLowerCase() === appId.toLowerCase())
+                return i
+        }
+        return -1
+    }
+
     function launch(appId) {
+        const running = indexOfApp(appId)
+        if (running >= 0) {
+            currentApp = running
+            return
+        }
         const app = appModel.get(appId)
         if (app && app.exec)
             launcher.launch(app.exec)
@@ -272,7 +291,7 @@ WaylandCompositor {
 
     Behavior on recentsProgress {
         NumberAnimation {
-            duration: 220
+            duration: 180
             easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
         }
     }
@@ -280,7 +299,7 @@ WaylandCompositor {
     Behavior on launcherProgress {
         enabled: !comp.launcherDragging
         NumberAnimation {
-            duration: 220
+            duration: 180
             // The handoff's settle: a small overshoot.
             easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
         }

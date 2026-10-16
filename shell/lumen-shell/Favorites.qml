@@ -34,6 +34,8 @@ Column {
                         source: modelData.icon ? "image://icon/" + modelData.icon : ""
                         sourceSize: Qt.size(64, 64)
                         smooth: true
+                        asynchronous: true
+                        cache: true
                         visible: status === Image.Ready
                         opacity: press.pressed ? 0.7 : 1
                     }
