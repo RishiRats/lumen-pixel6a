@@ -486,3 +486,17 @@ Chasing this took far more rounds than it should have, so the dead ends are wort
   wrong either way. Tap in a loop until a log line proves the press landed, then measure.
 - A test script that starts the shell without building it runs the previous binary. Make the runner
   build first and refuse to start if the binary is older than the sources.
+
+## Sizing clients in their own units breaks input (2026-10-16)
+
+Configuring apps with `width * devicePixelRatio / outputScale` (540x1114 instead of 400x825) makes
+Firefox fill the screen -- and breaks touch in every app. The client lays out in its 540 units while
+the `ShellSurfaceItem` stays 400 wide (anchors.fill), and Qt delivers input in *item* coordinates
+without rescaling, so taps land somewhere else in the window and never activate anything. Measured
+with GNOME Calculator: at 540 it took no digits at all; back at 400 the same taps typed.
+
+Reverted to the shell's own units for now (`clientScale: 1`). The proper fix is probably to drop
+`anchors.fill`, let the item take the surface's size (`sizeFollowsSurface`) and scale it into the
+layout with `transformOrigin: Item.TopLeft` -- Qt maps events through an item's transform, so input
+would stay correct while the buffer still covers the screen 1:1. Untested; the owner stopped this
+line of work to keep the phone usable.

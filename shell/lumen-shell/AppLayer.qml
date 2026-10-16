@@ -23,7 +23,15 @@ Item {
     // units to cover the screen: ask for our 400 and Firefox fills 800px of
     // 1080 (it clamps to its own 450 minimum and draws 900), leaving the
     // wallpaper showing down the side.
-    readonly property real clientScale: Screen.devicePixelRatio / Math.max(1, outputScale)
+    // Clients are configured in the shell's own logical units. Sizing them in
+    // *their* units (width * devicePixelRatio / outputScale) makes Firefox fill
+    // the screen, but it breaks input everywhere else: the client lays out in
+    // 540 units while this item stays 400, and Qt delivers touches in item
+    // coordinates, so taps land in the wrong place and keys never activate
+    // (measured: GNOME Calculator took no digits at all). Correct input beats a
+    // full-bleed Firefox until the item can carry the surface's size and be
+    // scaled into our layout. See DECISIONS 038.
+    readonly property real clientScale: 1
     readonly property size clientSize: Qt.size(Math.round(width * clientScale),
                                                Math.round(height * clientScale))
 
