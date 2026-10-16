@@ -144,6 +144,45 @@ WaylandCompositor {
                 }
             }
 
+            // ---- control panel -------------------------------------------
+            Item {
+                id: controlsLayer
+                anchors.fill: parent
+                visible: comp.controlsProgress > 0.001
+
+                Rectangle {
+                    anchors.fill: parent
+                    color: Tokens.c.scrim
+                    opacity: comp.controlsProgress
+                    MouseArea {
+                        anchors { left: parent.left; right: parent.right; top: parent.top
+                                  bottom: parent.bottom; bottomMargin: Tokens.gestureH }
+                        onClicked: comp.setControls(false)
+                    }
+                }
+
+                ControlPanel {
+                    anchors.fill: parent
+                    layer.enabled: comp.controlsProgress > 0 && comp.controlsProgress < 1
+                    transform: Translate {
+                        y: (1 - comp.controlsProgress) * controlsLayer.height * 0.9
+                    }
+                    onCloseRequested: comp.setControls(false)
+                    onScreenshotRequested: {
+                        comp.setControls(false)
+                        // Let the panel get out of the picture first.
+                        shotDelay.restart()
+                    }
+                    onLockRequested: { comp.setControls(false); comp.lock() }
+                }
+            }
+
+            Timer {
+                id: shotDelay
+                interval: 260
+                onTriggered: comp.takeScreenshot()
+            }
+
             // ---- back, from either side edge -----------------------------
             Repeater {
                 model: [ { side: "left" }, { side: "right" } ]
@@ -185,19 +224,22 @@ WaylandCompositor {
                     }
                 }
                 onSwipeStarted: (which) => {
-                    if (which === "launcher")
+                    if (which === "launcher" || which === "controls")
                         comp.launcherDragging = true
                 }
                 onSwipeMoved: (which, progress) => {
                     if (which === "launcher")
                         comp.launcherProgress = progress
+                    else if (which === "controls")
+                        comp.controlsProgress = progress
                 }
                 onSwipeFinished: (which, progress) => {
                     comp.launcherDragging = false
                     if (which === "launcher")
                         comp.setLauncher(progress > 0.25)
-                    // The control panel and notifications land in milestones
-                    // 4 and 5.
+                    else if (which === "controls")
+                        comp.setControls(progress > 0.25)
+                    // Notifications land in milestone 5.
                 }
             }
         }
@@ -294,8 +336,10 @@ WaylandCompositor {
 
     function setLauncher(open) {
         launcherProgress = open ? 1 : 0
-        if (open)
+        if (open) {
             recentsProgress = 0
+            setControls(false)
+        }
     }
 
     // ---- recents ----------------------------------------------------------
@@ -305,10 +349,61 @@ WaylandCompositor {
         recentsProgress = open ? 1 : 0
     }
 
+    // ---- control panel ----------------------------------------------------
+    function takeScreenshot() {
+        const path = grabber.grab()
+        if (path)
+            console.warn("lumen: screenshot", path)
+    }
+
+    property real controlsProgress: 0
+
+    function setControls(open) {
+        controlsProgress = open ? 1 : 0
+        if (open) {
+            launcherProgress = 0
+            recentsProgress = 0
+        }
+        // Only poll the services while the panel is on screen.
+        controls.setActive(open)
+    }
+
     function closeApp(index) {
         const entry = openAppsModel.get(index)
-        if (entry && entry.surf && entry.surf.toplevel)
+        if (!entry || !entry.surf)
+            return
+        if (entry.surf.toplevel)
             entry.surf.toplevel.sendClose()
+
+        // A polite close is a request, and some apps do not take it: GNOME
+        // Settings keeps its window up, so the card never went away. Give it
+        // three seconds, then end the process -- what the owner meant by
+        // tapping close.
+        pendingClose.push(entry.surf)
+        closeWatch.restart()
+    }
+
+    property var pendingClose: []
+
+    function indexOfSurface(surf) {
+        for (let i = 0; i < openAppsModel.count; i++)
+            if (openAppsModel.get(i).surf === surf)
+                return i
+        return -1
+    }
+
+    Timer {
+        id: closeWatch
+        interval: 3000
+        onTriggered: {
+            for (const surf of comp.pendingClose) {
+                if (comp.indexOfSurface(surf) >= 0 && surf.client) {
+                    console.warn("lumen: close ignored, ending pid", surf.client.processId)
+                    surf.client.kill(15)
+                }
+            }
+            comp.pendingClose = []
+        }
     }
 
     // Alt+Left is what GTK and browsers take as "back".

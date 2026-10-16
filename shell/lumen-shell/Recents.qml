@@ -107,9 +107,12 @@ Item {
                         property bool dragging: false
                         readonly property bool active: dragging
 
-                        onPressed: (m) => { startX = m.x; dragging = false }
+                        // The row follows the finger, and this MouseArea moves
+                        // with it, so a plain m.x stays put while the card
+                        // slides. Measure against the row's own offset instead.
+                        onPressed: (m) => { startX = m.x + row.slide; dragging = false }
                         onPositionChanged: (m) => {
-                            const dx = m.x - startX
+                            const dx = m.x + row.slide - startX
                             if (!dragging && Math.abs(dx) > 8)
                                 dragging = true
                             if (dragging)

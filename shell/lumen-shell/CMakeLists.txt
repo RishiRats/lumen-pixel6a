@@ -4,7 +4,8 @@ project(lumen-shell LANGUAGES CXX)
 find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Qml Quick WaylandCompositor DBus)
 qt_standard_project_setup(REQUIRES 6.5)
 
-qt_add_executable(lumen-shell main.cpp appmodel.cpp appmodel.h shellservices.h launcher.h)
+qt_add_executable(lumen-shell main.cpp appmodel.cpp appmodel.h shellservices.h launcher.h
+                             controls.h)
 
 # Tokens and Icons are generated singletons (tools/gen-*.py).
 set_source_files_properties(Tokens.qml Icons.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
@@ -26,6 +27,9 @@ qt_add_qml_module(lumen-shell
         AppLayer.qml
         Launcher.qml
         Recents.qml
+        ControlPanel.qml
+        ControlTile.qml
+        ControlSlider.qml
 )
 
 # Clearing a wl_surface's role needs one private Qt member (SurfaceRoleFix in

@@ -12,6 +12,8 @@
 #include <QDBusObjectPath>
 #include <QDBusReply>
 #include <QDBusContext>
+#include <QStandardPaths>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
 #include <QObject>
@@ -480,6 +482,9 @@ class PowerManager : public QObject
     Q_OBJECT
     Q_PROPERTY(bool screenOn READ screenOn NOTIFY screenOnChanged)
     Q_PROPERTY(int brightness MEMBER m_brightness NOTIFY brightnessChanged)
+    // The panel's backlight runs 64..4095; the UI shows percentages.
+    Q_PROPERTY(int brightnessMin READ brightnessMin CONSTANT)
+    Q_PROPERTY(int brightnessMax READ brightnessMax CONSTANT)
     Q_PROPERTY(int idleSeconds MEMBER m_idleSeconds NOTIFY screenOnChanged)
 public:
     explicit PowerManager(QObject *parent = nullptr) : QObject(parent)
@@ -542,6 +547,9 @@ public:
     }
 
     // 0..4095, what the panel's backlight takes.
+    int brightnessMin() const { return 64; }
+    int brightnessMax() const { return 4095; }
+
     Q_INVOKABLE void setBrightness(int value)
     {
         m_brightness = qBound(64, value, 4095);
@@ -731,6 +739,35 @@ public:
         connect(&m_poll, &QTimer::timeout, this, &ScreenGrabber::maybeGrab);
         m_poll.start(700);
         qWarning("lumen: screenshot watch on (touch /tmp/lumen-shot-request)");
+    }
+
+    // The control panel's camera button. Saves where the owner will find it:
+    // the phone user's Pictures, not root's, since the shell runs as a system
+    // service. Returns the path, or an empty string if it could not be saved.
+    Q_INVOKABLE QString grab()
+    {
+        if (!m_window)
+            return {};
+        const QImage frame = m_window->grabWindow();
+        if (frame.isNull()) {
+            qWarning("lumen: grabWindow() returned nothing");
+            return {};
+        }
+
+        QString dir = QStringLiteral("/home/droidian/Pictures/Screenshots");
+        if (!QDir(QStringLiteral("/home/droidian")).exists())
+            dir = QStandardPaths::writableLocation(QStandardPaths::PicturesLocation);
+        QDir().mkpath(dir);
+
+        const QString path = dir + QStringLiteral("/lumen-")
+            + QDateTime::currentDateTime().toString(QStringLiteral("yyyyMMdd-hhmmss"))
+            + QStringLiteral(".png");
+        if (!frame.save(path)) {
+            qWarning("lumen: could not save %s", qPrintable(path));
+            return {};
+        }
+        qWarning("lumen: saved %s (%dx%d)", qPrintable(path), frame.width(), frame.height());
+        return path;
     }
 
 private slots:

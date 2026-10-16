@@ -812,3 +812,37 @@ free.
 **Consequences.** Animation work should be judged against a forced-repaint measurement
 (`LUMEN_FPS_TEST=1`), never against an idle frame counter. The GPU is still llvmpipe, so this is
 headroom, not a licence to spend it: the Mali path through libhybris stays the Stage 5a item.
+
+### 038 — Clients are configured in their units, not the shell's (2026-10-16)
+
+**Decision.** `AppLayer` sends `sendMaximized()` a size of `our logical size x
+Screen.devicePixelRatio / outputScale`, not its own width and height.
+
+**Why.** Firefox drew 900px wide on a 1080px screen with the wallpaper showing down the side. It was
+not ignoring us: we were asking for the wrong thing. The shell's QML runs at `QT_SCALE_FACTOR=2.7`,
+so its logical width is 400, while the output advertises an integer scale of **2** to clients and a
+client's buffer pixels land 1:1 on the panel. Asking for 400 gets an 800px buffer; Firefox clamped
+that to its own 450-unit minimum and drew 900. A client needs `1080 / 2 = 540` of its own units to
+cover the screen.
+
+The measurement that settled it: `want 400x825, have 450x825, buffer 900x1650, bufferScale 2,
+maximized true` -- the client had accepted maximize and was honouring the size we sent. GTK apps hid
+the bug by using the output's width instead of our configure, so they filled the screen anyway.
+
+**Consequences.** One configure at map time is not always enough -- Firefox is still starting then --
+so the fit is retried for a few seconds and gives up with a log line rather than looping. If the
+shell's scale factor or the output scale changes, this ratio follows them; nothing else needs
+touching.
+
+### 039 — GNOME Settings' Displays panel needs Mutter, so it stays shut (2026-10-16)
+
+**Finding, not a defect in the shell.** Tapping *Displays* in GNOME Settings does nothing: no
+navigation, no crash, with the shell and the app both still running afterwards. The panel is built
+entirely on `org.gnome.Mutter.DisplayConfig`, and on the session bus the shell gives apps that name
+"was not provided by any .service files" -- only Mutter provides it, and Lumen is its own compositor.
+
+**Decision.** Do not implement Mutter's display interface. On a phone with one fixed 1080x2400 panel
+it would buy resolution and scale controls nobody needs; rotation and night light are hardware work
+that is already queued. Display controls live in Lumen's own control panel instead -- brightness is
+there now (DECISIONS 037's panel), rotation and night light appear when the sensor and gamma paths
+exist.

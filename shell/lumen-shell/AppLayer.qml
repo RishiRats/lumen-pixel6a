@@ -15,6 +15,17 @@ Item {
 
     readonly property bool hasApp: current >= 0 && current < apps.count
 
+    // Clients are told sizes in *their* logical units, which are not ours.
+    // The shell's QML runs at QT_SCALE_FACTOR (2.7 here) while the output
+    // advertises an integer scale of 2 to clients, and a client's buffer
+    // pixels land 1:1 on the panel. So a client needs width*2.7/2 of its own
+    // units to cover the screen: ask for our 400 and Firefox fills 800px of
+    // 1080 (it clamps to its own 450 minimum and draws 900), leaving the
+    // wallpaper showing down the side.
+    readonly property real clientScale: Screen.devicePixelRatio / Math.max(1, outputScale)
+    readonly property size clientSize: Qt.size(Math.round(width * clientScale),
+                                               Math.round(height * clientScale))
+
     signal closed()
 
     Repeater {
@@ -47,12 +58,44 @@ Item {
                 target: (model.surf && model.surf.toplevel) ? model.surf.toplevel : null
                 function onMaximizedChanged() {
                     if (!target.maximized)
-                        target.sendMaximized(Qt.size(root.width, root.height))
+                        target.sendMaximized(root.clientSize)
                 }
             }
             Component.onCompleted: {
                 if (model.surf && model.surf.toplevel)
-                    model.surf.toplevel.sendMaximized(Qt.size(root.width, root.height))
+                    model.surf.toplevel.sendMaximized(root.clientSize)
+            }
+
+            // One configure at map time is not enough for everything: Firefox
+            // is still starting then and keeps its own remembered window size,
+            // which left it 900px wide on a 1080px screen with the wallpaper
+            // showing around it. Keep asking until the surface is our size.
+            Timer {
+                running: true
+                interval: 700
+                repeat: true
+                property int tries: 0
+                onTriggered: {
+                    const tl = (model.surf && model.surf.toplevel) ? model.surf.toplevel : null
+                    if (!tl || root.width <= 0) { running = false; return }
+                    const want = root.clientSize
+                    // model.surf is the xdg surface; the wl_surface under it
+                    // is what carries the committed size.
+                    const wl = model.surf.surface
+                    const have = wl ? wl.destinationSize : null
+                    if (have && Math.abs(have.width - want.width) < 2
+                             && Math.abs(have.height - want.height) < 2) {
+                        running = false
+                        return
+                    }
+                    tl.sendMaximized(want)
+                    if (++tries >= 10) {
+                        running = false
+                        console.warn("lumen: app kept its own size:", surfaceItem.appId,
+                                     "wanted", want.width + "x" + want.height,
+                                     "has", have ? (have.width + "x" + have.height) : "?")
+                    }
+                }
             }
 
 

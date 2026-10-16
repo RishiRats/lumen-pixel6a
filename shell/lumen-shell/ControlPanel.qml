@@ -1,0 +1,232 @@
+import QtQuick
+import QtQuick.Layouts
+
+// The control panel: the handoff's screen 09. A bottom-anchored panel with a
+// battery chip and four round buttons, two sliders, then a two-column grid of
+// pill toggles. Anything without a service behind it on this device is drawn
+// disabled rather than left to pretend (see controls.h).
+Item {
+    id: panelRoot
+
+    signal closeRequested()
+    signal screenshotRequested()
+    signal lockRequested()
+    signal powerRequested()
+
+    Rectangle {
+        id: panel
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+                  leftMargin: Tokens.edge; rightMargin: Tokens.edge
+                  bottomMargin: Tokens.gestureH }
+        height: content.implicitHeight + Tokens.space4 * 2
+        radius: Tokens.radiusLg
+        color: Tokens.c.panel
+        border { color: Tokens.c.border; width: 1 }
+
+        ColumnLayout {
+            id: content
+            anchors { fill: parent; margins: Tokens.space4 }
+            spacing: Tokens.space4
+
+            // ---- battery chip and the round buttons ----------------------
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.space2
+
+                Rectangle {   // battery chip
+                    Layout.preferredHeight: Tokens.touchMin
+                    Layout.preferredWidth: batteryRow.implicitWidth + Tokens.space4 * 2
+                    radius: Tokens.radiusPill
+                    color: Tokens.c.tile
+
+                    Row {
+                        id: batteryRow
+                        anchors.centerIn: parent
+                        spacing: Tokens.space2
+                        Icon {
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 20; height: 20
+                            name: "battery"
+                            color: sysStatus.charging ? Tokens.c.accent : Tokens.c.ink
+                        }
+                        Text {
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: sysStatus.battery + "%"
+                            color: Tokens.c.ink
+                            font { family: Tokens.fontFamily
+                                   pixelSize: Tokens.type.label.size
+                                   weight: Font.Medium }
+                        }
+                    }
+                }
+
+                Item { Layout.fillWidth: true }
+
+                Repeater {
+                    model: [
+                        { glyph: "camera",   action: "shot",  live: true  },
+                        { glyph: "settings", action: "prefs", live: true  },
+                        // The lock screen is milestone 7; until it exists this
+                        // button has nothing to call, so it is shown disabled.
+                        { glyph: "lock",     action: "lock",  live: false },
+                        { glyph: "power",    action: "power", live: true  }
+                    ]
+
+                    Rectangle {
+                        Layout.preferredWidth: Tokens.touchMin
+                        Layout.preferredHeight: Tokens.touchMin
+                        radius: Tokens.radiusPill
+                        color: press.pressed ? Tokens.c.tilePress : Tokens.c.tile
+                        opacity: modelData.live ? 1 : 0.4
+
+                        Icon {
+                            anchors.centerIn: parent
+                            width: 20; height: 20
+                            name: modelData.glyph
+                            // Power off is the one button that can lose work.
+                            color: modelData.action === "power" && confirmPower.armed
+                                   ? Tokens.c.accent : Tokens.c.ink
+                        }
+
+                        MouseArea {
+                            id: press
+                            anchors.fill: parent
+                            enabled: modelData.live
+                            onClicked: {
+                                switch (modelData.action) {
+                                case "shot":  panelRoot.screenshotRequested(); break
+                                case "prefs": controls.openSettings()
+                                              panelRoot.closeRequested(); break
+                                case "lock":  panelRoot.lockRequested(); break
+                                case "power": confirmPower.press(); break
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Power off asks once, in place, rather than opening a dialog.
+            Text {
+                Layout.fillWidth: true
+                visible: confirmPower.armed
+                text: "Tap power again to turn off"
+                horizontalAlignment: Text.AlignRight
+                color: Tokens.c.accent
+                font { family: Tokens.fontFamily; pixelSize: Tokens.type.tag.size }
+            }
+
+            QtObject {
+                id: confirmPower
+                property bool armed: false
+                function press() {
+                    if (armed) {
+                        armed = false
+                        controls.powerOff()
+                    } else {
+                        armed = true
+                        disarm.restart()
+                    }
+                }
+            }
+            Timer { id: disarm; interval: 4000; onTriggered: confirmPower.armed = false }
+
+            // ---- sliders -------------------------------------------------
+            ControlSlider {
+                Layout.fillWidth: true
+                glyph: "volume"
+                value: controls.volume
+                // No audio server answers yet (DECISIONS 031), so the slider
+                // is shown but does nothing.
+                enabled: controls.volumeAvailable
+            }
+
+            ControlSlider {
+                Layout.fillWidth: true
+                glyph: "sun"
+                // The backlight's own range is 64..4095; show it as a percentage.
+                value: Math.round((powerManager.brightness - powerManager.brightnessMin)
+                                  / (powerManager.brightnessMax - powerManager.brightnessMin) * 100)
+                enabled: true
+                onMoved: (v) => powerManager.setBrightness(
+                    powerManager.brightnessMin
+                    + v / 100 * (powerManager.brightnessMax - powerManager.brightnessMin))
+            }
+
+            // ---- toggles -------------------------------------------------
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: Tokens.space2
+                rowSpacing: Tokens.space2
+
+                ControlTile {
+                    Layout.fillWidth: true
+                    glyph: "wifi"
+                    title: "Wi-Fi"
+                    subtitle: controls.wifi ? (controls.wifiName || "On") : "Off"
+                    on: controls.wifi
+                    enabled: controls.wifiAvailable && !controls.airplane
+                    hasDetail: true
+                    onToggled: controls.setWifi(!controls.wifi)
+                    onDetail: { controls.openSettings(); panelRoot.closeRequested() }
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
+                    glyph: "bluetooth"
+                    title: "Bluetooth"
+                    // No adapter: the kernel needs CONFIG_BT_HCIVHCI.
+                    subtitle: controls.bluetoothAvailable
+                              ? (controls.bluetooth ? "On" : "Off") : "No adapter"
+                    on: controls.bluetooth
+                    enabled: controls.bluetoothAvailable && !controls.airplane
+                    hasDetail: true
+                    onToggled: controls.setBluetooth(!controls.bluetooth)
+                    onDetail: { controls.openSettings(); panelRoot.closeRequested() }
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
+                    glyph: "leaf"
+                    title: "Power"
+                    subtitle: controls.powerProfileAvailable
+                              ? controls.powerProfile : "No daemon"
+                    on: false
+                    enabled: controls.powerProfileAvailable
+                    hasDetail: true
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
+                    glyph: "moon"
+                    title: "Night Light"
+                    subtitle: controls.nightLightAvailable
+                              ? (controls.nightLight ? "On" : "Off") : "No gamma path"
+                    on: controls.nightLight
+                    enabled: controls.nightLightAvailable
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
+                    glyph: "plane"
+                    title: "Airplane"
+                    subtitle: controls.airplane ? "On" : "Off"
+                    on: controls.airplane
+                    enabled: controls.airplaneAvailable
+                    onToggled: controls.setAirplane(!controls.airplane)
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
+                    glyph: "rotate"
+                    title: "Rotate"
+                    subtitle: controls.rotateAvailable
+                              ? (controls.rotateLocked ? "Locked" : "Auto") : "No sensor"
+                    on: false
+                    enabled: controls.rotateAvailable
+                }
+            }
+        }
+    }
+}

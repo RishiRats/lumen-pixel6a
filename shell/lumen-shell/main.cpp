@@ -2,6 +2,7 @@
 // on. See docs/lumen-shell-handoff for the design it implements.
 #include "appmodel.h"
 #include "launcher.h"
+#include "controls.h"
 #include "shellservices.h"
 
 #include <QDir>
@@ -73,6 +74,7 @@ int main(int argc, char *argv[])
     ThemeWatch themeWatch;
     AppModel appModel;
     Launcher launcher;
+    Controls controls;
 
     QQmlApplicationEngine engine;
     QQmlContext *ctx = engine.rootContext();
@@ -85,6 +87,7 @@ int main(int argc, char *argv[])
     ctx->setContextProperty(QStringLiteral("themeWatch"), &themeWatch);
     ctx->setContextProperty(QStringLiteral("appModel"), &appModel);
     ctx->setContextProperty(QStringLiteral("launcher"), &launcher);
+    ctx->setContextProperty(QStringLiteral("controls"), &controls);
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     ctx->setContextProperty(QStringLiteral("startTheme"),
                             qEnvironmentVariable("LUMEN_THEME"));
