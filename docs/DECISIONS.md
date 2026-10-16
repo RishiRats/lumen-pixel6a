@@ -786,3 +786,29 @@ service has none, so `QIcon::themeSearchPaths()` is just `(":/icons")` and every
 — every icon silently blank. The shell sets them from the XDG defaults at startup. Rendering also
 needs `qt6-svg-plugins`: without it Qt has no SVG image format at all and every themed icon fails,
 which is not obvious from the error (there isn't one).
+
+### 037 — The shell runs Qt's basic render loop, not the threaded one (2026-10-16)
+
+**Decision.** `lumen-shell` forces `QSG_RENDER_LOOP=basic` from `main()` unless the environment
+already sets it.
+
+**Why.** The shell felt sluggish, and the first measurements were misleading: a `FrameAnimation`
+frame counter only ticks when the scene renders, so an idle second read as "15 fps" and looked like
+jank. With a small item kept rotating to force a repaint every vsync, the real numbers were a locked
+**30 fps on a 60 Hz panel, 15 with a panel open** -- exactly half and quarter rate, so frames were
+missing the vblank -- while burning **~570% CPU** (nearly six cores).
+
+That cost turned out not to be ours. Hiding the wallpaper, the home screen, the status bar and the
+gesture strip one at a time changed nothing: an **empty scene also sat at exactly 30 fps and still
+burned six cores**, with Qt reporting `time in renderer: total=0ms`. The cost was entirely in the
+present path. Swap interval, legacy vs atomic KMS and an explicit `threaded` loop all stayed at 30;
+`QSG_RENDER_LOOP=basic` went straight to **60-63 fps**, and holds 60 with the launcher open, an app
+on screen and recents open -- at **0% CPU when idle**, because the basic loop does not spin.
+
+eglfs defaults to the threaded loop, which on this device's llvmpipe/`eglfs_kms` combination costs a
+whole vblank per frame. Nothing in the shell's drawing needed optimising; the frames were already
+free.
+
+**Consequences.** Animation work should be judged against a forced-repaint measurement
+(`LUMEN_FPS_TEST=1`), never against an idle frame counter. The GPU is still llvmpipe, so this is
+headroom, not a licence to spend it: the Mali path through libhybris stays the Stage 5a item.

@@ -101,6 +101,7 @@ WaylandCompositor {
                 Launcher {
                     id: launcherPanel
                     anchors.fill: parent
+                    layer.enabled: comp.launcherProgress > 0 && comp.launcherProgress < 1
                     apps: comp.allApps
                     files: comp.recentFiles
                     transform: Translate {
@@ -131,6 +132,7 @@ WaylandCompositor {
 
                 Recents {
                     anchors.fill: parent
+                    layer.enabled: comp.recentsProgress > 0 && comp.recentsProgress < 1
                     apps: comp.openApps
                     current: comp.currentApp
                     transform: Translate {
@@ -198,6 +200,35 @@ WaylandCompositor {
                     // 4 and 5.
                 }
             }
+        }
+    }
+
+    // Temporary: what frame rate do we actually get while something moves?
+    // With LUMEN_FPS_TEST=1, keep one tiny item rotating so the render loop
+    // has to draw every vsync: without it an idle second reads as "15 fps".
+    Item {
+        width: 8; height: 8; visible: fpsTest
+        Rectangle { anchors.fill: parent; color: "#01000000" }
+        RotationAnimation on rotation {
+            running: fpsTest; loops: Animation.Infinite
+            from: 0; to: 360; duration: 2000
+        }
+    }
+
+    FrameAnimation {
+        id: frameCounter
+        running: fpsTest
+        property int frames: 0
+        onTriggered: frames++
+    }
+    Timer {
+        interval: 1000; running: true; repeat: true
+        property int last: 0
+        onTriggered: {
+            const fps = frameCounter.frames - last
+            last = frameCounter.frames
+            if (fps > 0)
+                console.warn("lumen: fps", fps)
         }
     }
 
@@ -291,7 +322,7 @@ WaylandCompositor {
 
     Behavior on recentsProgress {
         NumberAnimation {
-            duration: 180
+            duration: 140
             easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
         }
     }
@@ -299,7 +330,7 @@ WaylandCompositor {
     Behavior on launcherProgress {
         enabled: !comp.launcherDragging
         NumberAnimation {
-            duration: 180
+            duration: 140
             // The handoff's settle: a small overshoot.
             easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
         }

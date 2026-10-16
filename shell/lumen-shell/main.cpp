@@ -31,6 +31,14 @@ public:
 
 int main(int argc, char *argv[])
 {
+    // eglfs defaults to the threaded render loop. On this device's software
+    // rasteriser that costs a whole vblank per frame: the shell measured a
+    // locked 30fps on a 60Hz panel (15 with a panel open) while burning six
+    // cores, with 0ms actually spent rendering. The basic loop gives a steady
+    // 60fps and an idle cost of nothing. See docs/debug-log.md.
+    if (!qEnvironmentVariableIsSet("QSG_RENDER_LOOP"))
+        qputenv("QSG_RENDER_LOOP", "basic");
+
     // LLVMpipe has no EGL_WL_bind_wayland_display and cannot import dmabuf, so
     // clients share buffers through shm (DECISIONS 030).
     if (qEnvironmentVariableIsEmpty("QT_WAYLAND_HARDWARE_INTEGRATION"))
@@ -82,6 +90,10 @@ int main(int argc, char *argv[])
                             qEnvironmentVariable("LUMEN_THEME"));
     // The device is 1080x2400; the design is drawn at 400 logical px wide, so
     // the shell renders at 2.7 while clients keep an integer output scale.
+    // Debug only: LUMEN_FPS_HIDE=wall,status,home drops layers so their
+    // cost can be measured one at a time.
+    ctx->setContextProperty(QStringLiteral("fpsTest"),
+                            qEnvironmentVariableIsSet("LUMEN_FPS_TEST"));
     ctx->setContextProperty(QStringLiteral("outputScale"),
                             qEnvironmentVariable("LUMEN_OUTPUT_SCALE", QStringLiteral("2")).toInt());
 

@@ -6,8 +6,15 @@ import QtQuick.Shapes
 // `shade` fade goes on top so clock and favourites stay readable.
 //
 // Geometry is the handoff's: a 400x760 frame, scaled to cover.
+// The landscape is gradients, 16 circles and three filled Bezier paths. With a
+// semi-transparent scrim or panel over it, every animation frame would redraw
+// all of that in software. It only changes when the theme or picture changes,
+// so it is cached as a texture and composited instead.
 Item {
     id: wall
+
+    layer.enabled: true
+    layer.smooth: true
 
     property url source: ""          // org.gnome.desktop.background picture-uri
     readonly property real frameW: 400

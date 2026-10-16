@@ -418,3 +418,25 @@ target actually fits in userdata's free space. `e2fsprogs` is not in the image b
 
 The rootfs build should size this properly (rootfs/README.md), and a first-boot grow would be better
 still -- the phone should use its own flash without being told.
+
+## The shell was locked to half the panel's refresh rate (2026-10-16)
+
+Symptom: animations visibly sluggish. First instinct -- the scene is too expensive to draw -- was
+wrong twice over.
+
+1. A `FrameAnimation` counter only increments when the scene actually renders. Idle seconds read as
+   "15 fps". Any fps measurement needs something animating continuously; `LUMEN_FPS_TEST=1` keeps a
+   small item rotating for exactly that.
+2. With that in place the rate was a *locked* 30 (and 15 with a panel open) on a 60 Hz panel. Values
+   that are exactly half and a quarter of the refresh rate mean missed vblanks, not a slow scene.
+3. `LUMEN_FPS_HIDE=wall,home,status,strip` (debug only, since removed) dropped every layer: an empty
+   scene still ran at exactly 30 fps and still burned ~570% CPU, and `QSG_RENDER_TIMING=1` reported
+   `time in renderer: total=0ms`. So: not our QML.
+
+Fix: `QSG_RENDER_LOOP=basic`. eglfs defaults to the threaded loop, which on llvmpipe + `eglfs_kms`
+here costs a whole vblank per frame. 60-63 fps everywhere afterwards, and idle CPU drops to 0%
+because the basic loop does not spin. See DECISIONS 037.
+
+Also: the screenshot watcher's trigger file is `/tmp/lumen-shot-request`, not `/tmp/lumen-shot`, and
+a shot has to be copied only once its size has stopped changing -- copying as soon as the file is
+non-empty yields a truncated PNG.

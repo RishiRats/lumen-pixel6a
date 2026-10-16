@@ -45,9 +45,22 @@ Item {
                 boundsBehavior: Flickable.StopAtBounds
 
                 delegate: Rectangle {
+                    id: row
                     width: ListView.view.width
                     height: Tokens.rowH
                     radius: Tokens.radiusSm
+
+                    // Swipe a card aside to close it. The row follows the
+                    // finger and fades with the distance; let go past a third
+                    // of the width and it carries on off the edge.
+                    property real slide: 0
+                    x: slide
+                    opacity: 1 - Math.min(1, Math.abs(slide) / (width * 0.6))
+                    Behavior on slide {
+                        enabled: !rowPress.dragging
+                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                    }
+
                     readonly property bool selected: index === recents.current
                     color: selected ? Tokens.c.accent
                                     : (rowPress.pressed ? Tokens.c.tilePress : Tokens.c.tile)
@@ -88,7 +101,39 @@ Item {
                         id: rowPress
                         anchors { left: parent.left; top: parent.top; bottom: parent.bottom
                                   right: closeButton.left }
-                        onClicked: recents.activate(index)
+                        preventStealing: true
+
+                        property real startX: 0
+                        property bool dragging: false
+                        readonly property bool active: dragging
+
+                        onPressed: (m) => { startX = m.x; dragging = false }
+                        onPositionChanged: (m) => {
+                            const dx = m.x - startX
+                            if (!dragging && Math.abs(dx) > 8)
+                                dragging = true
+                            if (dragging)
+                                row.slide = dx
+                        }
+                        onReleased: (m) => {
+                            if (!dragging) {
+                                recents.activate(index)
+                            } else if (Math.abs(row.slide) > row.width * 0.35) {
+                                // far enough: see it off the edge, then close
+                                row.slide = row.slide > 0 ? row.width : -row.width
+                                closeAfterSlide.start()
+                            } else {
+                                row.slide = 0
+                            }
+                            dragging = false
+                        }
+                        onCanceled: { row.slide = 0; dragging = false }
+                    }
+
+                    Timer {
+                        id: closeAfterSlide
+                        interval: 150
+                        onTriggered: recents.closeApp(index)
                     }
 
                     Rectangle {   // close
