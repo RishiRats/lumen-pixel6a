@@ -404,3 +404,17 @@ Caveats learned while testing it:
   own `/system/bin/init` is alive.
 - GNOME Console is installed, so the same thing can be done on the phone with a terminal: apps are
   launched as root by the shell, so `lumen-session container` needs no sudo.
+
+## 2026-10-16 — storage: the rootfs image was never grown
+Flatpak installs failed with "lack of storage" and GNOME Usage claimed 293.8 GB available on a 128 GB
+phone. Both come from the same thing: **`/` is an 8 GB image file**, `/userdata/rootfs.img`, loop
+mounted, on a **109 GB** userdata partition. It was 90% full (798 MB free); Usage's figure is it
+summing the dozen loop devices the Android container brings.
+
+Fixed live, no reboot: `truncate -s 48G /userdata/rootfs.img`, `losetup -c /dev/loop0`,
+`resize2fs /dev/loop0` -> 48 G with 39 G free. The image is sparse, so the extra size costs nothing
+until it is used, and ext4 grows online. `scripts/lumen-grow-rootfs.sh` does it with a check that the
+target actually fits in userdata's free space. `e2fsprogs` is not in the image by default.
+
+The rootfs build should size this properly (rootfs/README.md), and a first-boot grow would be better
+still -- the phone should use its own flash without being told.
