@@ -1019,3 +1019,43 @@ cheap next step is rebuilding just that module with the descriptor it passes and
 than the public LK source, which has no `validate_descr` at all) expects. Only if that comes back
 clean is verified-boot gating worth suspecting -- and that would push audio and sensors behind the
 custom AVB key and relocking, which is Stage 6 and would change what Stage 2 can promise.
+
+### 045 — Our side of the Trusty handshake is correct; the TEE never answers (2026-10-17)
+
+**Measured, with instrumented modules.** `trusty-virtio.ko` and `trusty-ipc.ko` were rebuilt from
+`private/google-modules/trusty` with prints on the SMC returns and on any incoming control message,
+shipped inside the ramdisk (`LUMEN_EXTRA_MODULES`, since the initramfs is what loads modules), and
+booted with `fastboot boot`. On a full normal boot (304 modules):
+
+    trusty-virtio trusty:virtio: lumen: GET_DESCR id=4294967234 sz=4096 -> 128
+    trusty-virtio trusty:virtio: lumen: VIRTIO_START id=4294967234 sz=128 -> 0
+
+    messages from the secure side: 0
+    /dev/trusty-ipc-dev0: none
+    trusty IRQ fired: 0
+
+So **the TEE accepts our descriptor and our start call**, and then says nothing, ever. Nothing is
+wrong with the kernel's half of the handshake.
+
+**Two things this kills.** `validate_descr:1158: unexpected status 1` in the TEE log is **not** the
+rejection of our `VIRTIO_START` -- that call returns 0 in the same boot where the message appears,
+so the message is at best a later, internal complaint. And deferring `trusty-ipc` (the theory that
+a driver binding early dirties the descriptor) does not help: with it deferred, START still returns
+0, the IRQ fires once, and no `GO_ONLINE` ever arrives. That configuration also **breaks the boot
+outright** -- `gsa` needs tipc symbols and `ufs_exynos_gs` needs `gsa`, so deferring tipc costs the
+UFS driver and the phone lands in the initrd's rescue shell with 186 of 304 modules. The deferral is
+kept behind `lumen.defer_tipc=1` on the cmdline, off by default.
+
+**What is left.** The TEE brings up exactly one service (`otp-proxy-srv`) where a healthy device
+brings up many, and it never announces a tipc device. That is secure-side behaviour we cannot see
+into: this Trusty build (Nov 2025) is newer than the public LK source, which has no `validate_descr`
+at all. The honest next steps, in order of cost:
+
+1. Find out what a *working* boot looks like, by reading `/dev/trusty-log0` on stock Android. That
+   needs stock Android booted, which this phone cannot do safely while userdata holds our rootfs.
+2. Check whether the secure side gates on verified boot -- which would mean the custom AVB key and
+   relocking (Stage 6) before audio or sensors can work at all.
+
+Until one of those happens, **audio, sensors and anything else behind the AoC are blocked for
+reasons outside the kernel**, and that should be said plainly in the roadmap rather than carried as
+a to-do that looks fixable.

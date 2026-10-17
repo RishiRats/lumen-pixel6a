@@ -218,6 +218,7 @@ old = """	cat modules.load | while read line; do
 	done
 """
 new = """	LUMEN_CMDLINE=$(cat /proc/cmdline)
+	case "$LUMEN_CMDLINE" in *lumen.defer_tipc=1*) LUMEN_DEFER_TIPC=1;; esac
 	lumen_mod_params() {
 		_b=$1
 		_a=$(echo "$_b" | tr '_' '-')
@@ -244,8 +245,8 @@ new = """	LUMEN_CMDLINE=$(cat /proc/cmdline)
 			# the vendor partition also has; prefer ours, and hold
 			# trusty-ipc back until virtio has started (DECISIONS 044).
 			[ -f "/lumen-mods/$_mod" ] && _src="/lumen-mods/$_mod"
-			if [ -f /lumen-mods/trusty-ipc.ko ] && [ "$_mod" = "trusty-ipc.ko" ]; then
-				continue
+			if [ -n "$LUMEN_DEFER_TIPC" ] && [ "$_mod" = "trusty-ipc.ko" ]; then
+				continue   # measured: this costs gsa, and with it UFS
 			fi
 			if insmod "$_src" $(lumen_mod_params "$_base") 2>/dev/null; then
 				_got=$((_got + 1))
@@ -254,7 +255,7 @@ new = """	LUMEN_CMDLINE=$(cat /proc/cmdline)
 		tell_kmsg "lumen: module pass $_pass loaded $_got (total $(wc -l < /proc/modules))"
 		[ "$_got" -eq 0 ] && break
 	done
-	if [ -f /lumen-mods/trusty-ipc.ko ]; then
+	if [ -n "$LUMEN_DEFER_TIPC" ] && [ -f /lumen-mods/trusty-ipc.ko ]; then
 		tell_kmsg "lumen: loading deferred trusty-ipc"
 		insmod /lumen-mods/trusty-ipc.ko 2>/dev/null \
 			&& tell_kmsg "lumen: trusty-ipc loaded" \
