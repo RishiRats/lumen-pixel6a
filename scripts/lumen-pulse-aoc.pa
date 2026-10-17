@@ -1,0 +1,19 @@
+### Lumen: a real sink on the AoC card (DECISIONS 047).
+#
+# Appended to /etc/pulse/default.pa. module-droid-card is left in place but its
+# sinks never open on this device ("droid-sink.c: Failed to open output stream"),
+# so PulseAudio would otherwise have only sink.fake.sco and the UI reports
+# "no output device". This drives the AoC's ALSA card directly instead.
+#
+# Why each argument:
+#   device=aoc     an alias from /etc/asound.conf. Passing hw:0,0 makes PA compose
+#                  "plug:hw:0,0", which alsa-lib cannot parse ("Unknown PCM").
+#   mmap=0         the AoC PCM's mmap path fails SNDRV_PCM_IOCTL_PREPARE (-22).
+#   fragment_size  aoc_audio_write() rejects any write larger than its ring, so
+#                  PA's default period dies with EFAULT. 1920 bytes works.
+#
+# lumen-aoc.service must have routed EP1 -> TDM_0_RX first, or hw_params fails.
+.ifexists module-alsa-sink.so
+load-module module-alsa-sink device=aoc sink_name=aoc_speaker sink_properties=device.description="Speaker" rate=48000 format=s16le channels=2 mmap=0 tsched=0 fragments=8 fragment_size=1920
+set-default-sink aoc_speaker
+.endif

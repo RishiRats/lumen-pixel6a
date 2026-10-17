@@ -1,0 +1,14 @@
+[Unit]
+Description=Route the AoC speaker and give PulseAudio a working sink
+After=lumen-aoc.service
+Requires=lumen-aoc.service
+ConditionPathExists=/dev/snd/controlC0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/lumen-audio-sink
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

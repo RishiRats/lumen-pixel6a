@@ -1206,3 +1206,53 @@ HAL do the bring-up, i.e. the per-service HAL-client upgrade of DECISIONS 018 �
 Android 11) so `droid-sink` can open a stream, or run the vendor audio HAL service in the container
 and bridge to it. That also fixes the UI, which reports "no output device" because PulseAudio has
 no real sink.
+
+### 048 — Why there is no sound: PulseAudio cannot ask the HAL for PCM_FLOAT (2026-10-17)
+
+**The microphone works.** The owner sees the input level move when they speak. PulseAudio's
+`source.primary_input` (module-droid-card) is `RUNNING`. So the AoC, the ALSA card, libhybris, the
+Android container and PulseAudio are all sound in the capture direction — the fault is output-only,
+and the chain is proven end to end.
+
+**The output profiles this device offers**, from `/vendor/etc/audio_policy_configuration.xml`:
+
+| mixPort | formats |
+|---|---|
+| primary output | `PCM_FLOAT` only |
+| deep buffer | `PCM_FLOAT` only |
+| mmap_no_irq_out | `PCM_FLOAT` only |
+| raw, hifi_playback | `PCM_32_BIT` |
+| voip_rx, incall playback, haptic | `PCM_16_BIT` |
+
+**`pulseaudio-modules-droid-modern` 14.2.103 cannot express float.** Asked for it directly it says
+so outright:
+
+    module-droid-card ... format=float32le
+    W: droid-util.c: Sample spec format 5 not supported.
+    E: droid-sink.c: Failed to open output stream.
+
+PA format 5 is `float32le`. With s16 or s32 PA *can* ask, but it only builds sinks for the
+`primary output` and `deep buffer` mappings, which accept nothing but float — so
+`open_output_stream()` is refused every time. `adev_open` itself succeeds
+(`Opened hw audio device version 3.2`), so this is not the HAL being unreachable; it is one missing
+format in the client.
+
+**This single gap explains both symptoms.** No HAL output stream means the HAL never runs its
+speaker bring-up, and the cs35l41 amps are configured *by the HAL*, not by mixer controls. That is
+why direct ALSA playback also stays silent: `aplay` exits 0, the AoC consumes the stream, both amps
+hit POST_PMU and their DSPs tick, yet `SPK_OUTPUT_POWER` stays 0 and `FIRMWARE_STATE` never leaves
+0 (the amp DSP also logs `Failed to parse legacy: -19` on its coefficient file, and the second amp's
+`R-cs35l41-dsp1-spk-prot.bin` does not exist on the vendor partition).
+
+**Decision: fix the client, not the mixer.** The target is small and specific — teach
+`pulseaudio-modules-droid` to map PA's `PA_SAMPLE_FLOAT32LE` to `AUDIO_FORMAT_PCM_FLOAT` in
+`droid-util.c`'s format conversion, and build the Droidian package for arm64 in the build container.
+Everything else about the module already works, as the microphone proves. Chasing the 476 mixer
+controls by hand is the wrong tool and was abandoned.
+
+**Meanwhile the UI gets a real output device.** `lumen-audio-sink.service` starts PulseAudio as
+root (`XDG_RUNTIME_DIR=/run/user/0`, matching `lumen-shell`), routes EP1 to TDM_0_RX **after** the
+droid card's initialisation — which resets the mixer and unroutes it, so anything loaded from
+`default.pa` runs too early and fails `hw_params` — and then loads `module-alsa-sink` on the card.
+Settings and the volume keys see a "Speaker" sink instead of "audio unavailable". It will be silent
+until the HAL can open a stream, but the plumbing is in place and testable.

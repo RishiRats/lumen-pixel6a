@@ -1,0 +1,15 @@
+[Unit]
+Description=Load the AoC firmware (Tensor always-on compute: audio and sensor hub)
+# The AoC needs /vendor for its firmware, and Trusty IPC must be up first or GSA
+# cannot authenticate the image (DECISIONS 046, 047).
+After=local-fs.target
+ConditionPathExists=/sys/devices/platform/19000000.aoc/firmware
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/lumen-aoc-firmware
+TimeoutStartSec=120
+
+[Install]
+WantedBy=multi-user.target

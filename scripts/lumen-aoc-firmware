@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Request the AoC firmware. Without this there is no sound card and no sensor hub.
+#
+# aoc_core's `aoc_autoload_firmware` module parameter defaults to FALSE and nothing
+# on Lumen sets it, so the driver never calls start_firmware_load() from probe
+# (DECISIONS 047). Writing a name to its `firmware` attribute calls it directly.
+#
+# This cannot live in the initrd: request_firmware searches
+# firmware_class.path=/vendor/firmware, and /vendor is not mounted when the AoC
+# probes (~10s in, while the initrd is still loading modules).
+#
+# Do NOT use the driver's `force_reload` attribute instead -- it reboots the phone.
+set -euo pipefail
+
+AOC=/sys/devices/platform/19000000.aoc
+FW=aoc.bin
+
+[[ -e "$AOC/firmware" ]] || { echo "no AoC device at $AOC"; exit 0; }
+
+if grep -q "HW Revision" "$AOC/revision" 2>/dev/null; then
+	echo "AoC already up: $(tr '\n' ' ' < "$AOC/revision")"
+	exit 0
+fi
+
+for _ in $(seq 1 30); do
+	[[ -r "/vendor/firmware/$FW" ]] && break
+	sleep 1
+done
+[[ -r "/vendor/firmware/$FW" ]] || { echo "/vendor/firmware/$FW not readable"; exit 1; }
+
+# This write blocks while the AoC boots.
+echo "$FW" > "$AOC/firmware"
+
+for _ in $(seq 1 20); do
+	grep -q "HW Revision" "$AOC/revision" 2>/dev/null && break
+	sleep 1
+done
+echo "AoC: $(tr '\n' ' ' < "$AOC/revision")"
+[[ -e /dev/snd/controlC0 ]] || { echo "WARNING: no sound card appeared"; exit 1; }
+echo "sound card present"
+
+# Route the speaker before anything opens the PCM.
+#
+# This is not cosmetic: until EP1 is routed to a backend, snd_pcm_hw_params on the
+# card fails with EINVAL, so both aplay ("Unable to install hw params") and
+# PulseAudio's module-alsa-sink ("SNDRV_PCM_IOCTL_PREPARE failed (-22)") refuse to
+# start. The speaker is on TDM_RX_0, not I2S_0_RX -- see
+# /vendor/etc/audio_platform_configuration.xml, OUT_SPEAKER_BE_CFG (DECISIONS 047).
+#
+# 'Main AMP Enable Switch' is a different control from 'AMP Enable' and defaults off.
+# Some AoC controls ('AoC Speaker Sink Channel Bitmap', 'PCM Playback Switch/Volume')
+# return EPERM depending on state, so none of these is allowed to be fatal.
+set_ctl() {
+	amixer -c0 cset name="$1" "$2" >/dev/null 2>&1 || echo "note: could not set '$1' (EPERM is expected for some)"
+}
+set_ctl 'I2S_0_RX Mixer EP1' 0
+set_ctl 'TDM_0_RX Mixer EP1' 1
+set_ctl 'AMP Enable' 1
+set_ctl 'Main AMP Enable Switch' 1
+set_ctl 'R Main AMP Enable Switch' 1
+set_ctl 'Digital PCM Volume' 100%
+set_ctl 'R Digital PCM Volume' 100%
+set_ctl 'PCM Playback Switch' 1
+set_ctl 'PCM Playback Volume' 100%
+echo "speaker routed: EP1 -> TDM_0_RX"
