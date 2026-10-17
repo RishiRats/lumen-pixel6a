@@ -39,7 +39,7 @@ Item {
 
     Behavior on slide {
         NumberAnimation {
-            duration: 180
+            duration: Motion.notice
             easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
         }
     }

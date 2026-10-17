@@ -59,7 +59,16 @@ WaylandCompositor {
             Home {
                 id: home
                 anchors.fill: parent
-                visible: !appLayer.hasApp && !comp.locked
+                visible: !appLayer.hasApp
+                opacity: comp.locked ? 0 : 1
+                Behavior on opacity { NumberAnimation { duration: Motion.unlock } }
+                transform: Translate {
+                    y: comp.locked ? Motion.unlockRise : 0
+                    Behavior on y {
+                        NumberAnimation { duration: Motion.unlock
+                                          easing.type: Easing.OutCubic }
+                    }
+                }
                 clock: comp.clockText
                 date: comp.dateText
                 favorites: comp.favoriteApps
@@ -210,7 +219,10 @@ WaylandCompositor {
             LockScreen {
                 id: lockScreen
                 anchors.fill: parent
-                visible: comp.locked
+                // Unlocking fades the lock out while home rises into place.
+                visible: opacity > 0.01
+                opacity: comp.locked ? 1 : 0
+                Behavior on opacity { NumberAnimation { duration: Motion.unlock } }
                 clock: comp.clockText
                 date: comp.dateText
                 counts: comp.lockCounts
@@ -718,15 +730,15 @@ WaylandCompositor {
     Behavior on notifyProgress {
         enabled: !comp.launcherDragging
         NumberAnimation {
-            duration: 140
-            easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
+            duration: Motion.panel
+            easing { type: Easing.Bezier; bezierCurve: Motion.panelEasing }
         }
     }
 
     Behavior on recentsProgress {
         NumberAnimation {
-            duration: 140
-            easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
+            duration: Motion.panel
+            easing { type: Easing.Bezier; bezierCurve: Motion.panelEasing }
         }
     }
 

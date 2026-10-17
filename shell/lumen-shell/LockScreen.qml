@@ -73,7 +73,7 @@ Item {
                                          : parent.height * 0.16 }
         spacing: Tokens.space2
         Behavior on anchors.topMargin {
-            NumberAnimation { duration: 180; easing.type: Easing.OutCubic }
+            NumberAnimation { duration: Motion.peek; easing.type: Easing.OutCubic }
         }
 
         Text {

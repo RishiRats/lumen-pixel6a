@@ -24,12 +24,12 @@ Item {
 
     Timer {
         id: life
-        interval: 1600
+        interval: Motion.osdHold
         onTriggered: osd.shown = 0
     }
 
     Behavior on shown {
-        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Motion.notice; easing.type: Easing.OutCubic }
     }
 
     Rectangle {
@@ -87,7 +87,7 @@ Item {
                                                ? 0 : Math.max(0, Math.min(100, osd.value)) / 100)
                         radius: parent.radius
                         color: Tokens.c.accent
-                        Behavior on width { NumberAnimation { duration: 120 } }
+                        Behavior on width { NumberAnimation { duration: Motion.quick } }
                     }
                 }
             }

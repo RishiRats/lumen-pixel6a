@@ -47,7 +47,7 @@ Item {
         // thumb has something to feel its way along.
         scale: rail.peeking ? 1.08 : 1
         transformOrigin: Item.Right
-        Behavior on scale { NumberAnimation { duration: 140; easing.type: Easing.OutCubic } }
+        Behavior on scale { NumberAnimation { duration: Motion.peek; easing.type: Easing.OutCubic } }
 
         Column {
             id: column
@@ -68,7 +68,7 @@ Item {
                     // The letter under the thumb leans out further still.
                     scale: current ? 1.35 : 1
                     Behavior on scale {
-                        NumberAnimation { duration: 110; easing.type: Easing.OutCubic }
+                        NumberAnimation { duration: Motion.quick; easing.type: Easing.OutCubic }
                     }
                 }
             }

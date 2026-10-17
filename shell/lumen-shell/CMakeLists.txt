@@ -8,7 +8,8 @@ qt_add_executable(lumen-shell main.cpp appmodel.cpp appmodel.h shellservices.h l
                              controls.h)
 
 # Tokens and Icons are generated singletons (tools/gen-*.py).
-set_source_files_properties(Tokens.qml Icons.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(Tokens.qml Icons.qml Motion.qml
+                            PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 
 qt_add_qml_module(lumen-shell
     URI LumenShell
@@ -34,6 +35,7 @@ qt_add_qml_module(lumen-shell
         Banner.qml
         Osd.qml
         LockScreen.qml
+        Motion.qml
 )
 
 # Clearing a wl_surface's role needs one private Qt member (SurfaceRoleFix in

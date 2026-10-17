@@ -24,7 +24,7 @@ Item {
     // Not readonly: a Behavior cannot attach to one.
     property real peek: rail.peeking ? 1 : 0
     Behavior on peek {
-        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+        NumberAnimation { duration: Motion.peek; easing.type: Easing.OutCubic }
     }
 
     Column {   // clock, top-left, with the date and weather under it

@@ -117,7 +117,7 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             x: panelRoot.dnd ? parent.width - width - 4 : 4
                             color: panelRoot.dnd ? Tokens.c.onAccent : Tokens.c.outline
-                            Behavior on x { NumberAnimation { duration: 120 } }
+                            Behavior on x { NumberAnimation { duration: Motion.quick } }
                         }
                     }
 

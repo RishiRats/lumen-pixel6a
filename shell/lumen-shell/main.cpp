@@ -11,6 +11,7 @@
 #include <QIcon>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QProcess>
 #include <QDBusConnection>
 
 #include <csignal>
@@ -101,6 +102,23 @@ int main(int argc, char *argv[])
     // the shell renders at 2.7 while clients keep an integer output scale.
     // Debug only: LUMEN_FPS_HIDE=wall,status,home drops layers so their
     // cost can be measured one at a time.
+    // Reduced motion: the environment wins, otherwise ask the desktop
+    // setting, otherwise animate. Read once at startup -- it is an
+    // accessibility preference, not something that changes minute to minute.
+    bool reducedMotion = qEnvironmentVariableIntValue("LUMEN_REDUCED_MOTION") != 0;
+    if (!reducedMotion) {
+        QProcess gs;
+        gs.start(QStringLiteral("gsettings"),
+                 { QStringLiteral("get"), QStringLiteral("org.gnome.desktop.interface"),
+                   QStringLiteral("enable-animations") });
+        if (gs.waitForFinished(800)) {
+            const QString out = QString::fromUtf8(gs.readAllStandardOutput()).trimmed();
+            if (out == QStringLiteral("false"))
+                reducedMotion = true;
+        }
+    }
+    ctx->setContextProperty(QStringLiteral("reducedMotion"), reducedMotion);
+
     ctx->setContextProperty(QStringLiteral("fpsTest"),
                             qEnvironmentVariableIsSet("LUMEN_FPS_TEST"));
     ctx->setContextProperty(QStringLiteral("outputScale"),

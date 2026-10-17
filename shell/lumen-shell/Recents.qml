@@ -62,7 +62,7 @@ Item {
                     opacity: 1 - Math.min(1, Math.abs(slide) / (width * 0.6))
                     Behavior on slide {
                         enabled: !rowPress.dragging
-                        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+                        NumberAnimation { duration: Motion.peek; easing.type: Easing.OutCubic }
                     }
 
                     readonly property bool selected: index === recents.current

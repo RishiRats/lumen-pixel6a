@@ -37,7 +37,7 @@ Item {
                     radius: height / 2
                     color: parent.lit ? Tokens.c.accent : Tokens.c.ink
                     opacity: parent.lit ? 1 : (modelData.wide ? 0.8 : 0.35)
-                    Behavior on opacity { NumberAnimation { duration: 120 } }
+                    Behavior on opacity { NumberAnimation { duration: Motion.quick } }
                 }
 
                 MouseArea {
