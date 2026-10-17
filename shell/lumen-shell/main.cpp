@@ -138,6 +138,25 @@ int main(int argc, char *argv[])
             qWarning("lumen: could not own org.freedesktop.Notifications: %s",
                      qPrintable(bus.lastError().message()));
         }
+
+        // GNOME Settings' Bluetooth panel asks org.gnome.SettingsDaemon.Rfkill
+        // whether Bluetooth is soft-blocked, and with nothing answering it shows
+        // "No Bluetooth Found - plug in a dongle" even though BlueZ has the
+        // adapter powered and discoverable. We are not a GNOME session, so
+        // nothing else starts gsd-rfkill; start it on our own bus. Harmless if
+        // the binary is absent (DECISIONS 053).
+        if (QFile::exists(QStringLiteral("/usr/libexec/gsd-rfkill"))) {
+            // It has to land on the app bus, which is not in our own
+            // environment -- the launcher only puts it into the children's.
+            auto env = QProcessEnvironment::systemEnvironment();
+            env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), address);
+            auto *rfkill = new QProcess;
+            rfkill->setProcessEnvironment(env);
+            rfkill->setProgram(QStringLiteral("/usr/libexec/gsd-rfkill"));
+            rfkill->setStandardOutputFile(QProcess::nullDevice());
+            rfkill->setStandardErrorFile(QProcess::nullDevice());
+            rfkill->start();
+        }
     });
 
     engine.loadFromModule("LumenShell", "Main");
