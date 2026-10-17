@@ -59,6 +59,14 @@ class Controls : public QObject
     Q_PROPERTY(bool mobileData MEMBER m_mobileData NOTIFY changed)
     Q_PROPERTY(bool mobileDataAvailable MEMBER m_mobileDataAvailable NOTIFY changed)
 
+    // Wi-Fi hotspot, via NetworkManager's shared-AP mode. It shares whatever
+    // the default route is, so it is only useful for internet once mobile data
+    // works (DECISIONS 059 -- activating a context still returns
+    // NotImplemented). The toggle is honest about that in the panel.
+    Q_PROPERTY(bool hotspot MEMBER m_hotspot NOTIFY changed)
+    Q_PROPERTY(bool hotspotAvailable MEMBER m_hotspotAvailable NOTIFY changed)
+    Q_PROPERTY(QString hotspotName MEMBER m_hotspotName NOTIFY changed)
+
     Q_PROPERTY(int volume MEMBER m_volume NOTIFY changed)
     Q_PROPERTY(bool volumeAvailable MEMBER m_volumeAvailable NOTIFY changed)
 
@@ -115,6 +123,28 @@ public:
         // phone has, including ones NetworkManager does not manage.
         run("rfkill", {on ? "block" : "unblock", "all"});
         m_airplane = on;
+        emit changed();
+        recheck();
+    }
+
+    // One Wi-Fi radio cannot be a client and an access point at once, so
+    // NetworkManager drops the current network when the hotspot comes up and
+    // the Wi-Fi tile goes with it. nmcli names the profile it creates
+    // "Hotspot"; bringing that down restores the previous connection.
+    Q_INVOKABLE void setHotspot(bool on)
+    {
+        if (!m_hotspotAvailable)
+            return;
+        if (on)
+            run(QStringLiteral("nmcli"),
+                {QStringLiteral("device"), QStringLiteral("wifi"), QStringLiteral("hotspot"),
+                 QStringLiteral("ssid"), m_hotspotName,
+                 QStringLiteral("password"), QStringLiteral("lumen-hotspot")});
+        else
+            run(QStringLiteral("nmcli"),
+                {QStringLiteral("connection"), QStringLiteral("down"),
+                 QStringLiteral("Hotspot")});
+        m_hotspot = on;
         emit changed();
         recheck();
     }
@@ -201,6 +231,10 @@ private:
 
         m_nightLightAvailable = false;   // no gamma path on this display stack yet
 
+        // A hotspot needs NetworkManager and a Wi-Fi device that can do AP mode.
+        // The 6a's bcmdhd can; if nmcli is missing the tile stays dark.
+        m_hotspotAvailable = m_wifiAvailable;
+
         m_volumeAvailable = false;       // set by refresh() once a server answers
     }
 
@@ -266,6 +300,26 @@ private:
         // are started, which is long after the shell came up (DECISIONS 053).
         m_bluetoothAvailable = !QDir(QStringLiteral("/sys/class/bluetooth"))
                                     .entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty();
+
+        if (m_hotspotAvailable) {
+            // An active connection of type wifi in AP mode is the hotspot. The
+            // name is nmcli's own ("Hotspot") unless someone made their own
+            // profile, so match on the mode rather than the name.
+            capture(QStringLiteral("nmcli"),
+                    {QStringLiteral("-t"), QStringLiteral("-f"),
+                     QStringLiteral("NAME,TYPE,DEVICE"),
+                     QStringLiteral("connection"), QStringLiteral("show"),
+                     QStringLiteral("--active")},
+                    [this](const QString &out) {
+                m_hotspot = false;
+                const auto rows = out.split(QLatin1Char('\n'), Qt::SkipEmptyParts);
+                for (const QString &row : rows) {
+                    if (row.contains(QStringLiteral(":802-11-wireless:"))
+                        && row.startsWith(QStringLiteral("Hotspot:")))
+                        m_hotspot = true;
+                }
+            });
+        }
 
         // Cellular: operator, registration and signal, plus whether the data
         // side is powered. gdbus prints a GVariant, so pick the fields out of it
@@ -415,6 +469,9 @@ private:
     bool    m_nightLightAvailable = false;
     bool    m_rotateLocked = true;
     bool    m_rotateAvailable = false;
+    bool    m_hotspot = false;
+    bool    m_hotspotAvailable = false;
+    QString m_hotspotName = QStringLiteral("Lumen");
     bool    m_cellAvailable = false;
     QString m_cellStatus;
     QString m_cellOperator;

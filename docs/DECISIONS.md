@@ -1804,3 +1804,23 @@ drawing one. Keep that list short: a sprawl of hand-drawn icons defeats the poin
 **Still open after this:** mobile data (`NotImplemented`), the SIM-init failure after a CP reboot,
 sensors/rotation (052), and the Recents and cellular UI work both want a SIM in the phone to
 confirm.
+
+**Addendum (same day): cellular gets its own slot, and a hotspot tile.**
+
+The first cut had Wi-Fi win the status bar's single network slot and fall back to cellular. The
+owner then looked for the signal while on Wi-Fi and saw nothing — correctly, but uselessly. A phone
+shows both, so `StatusBar.qml` gained a `cell` property with its own `signal` glyph beside the
+Wi-Fi pair; the SSID stays the thing that elides when the pill runs out of room next to the
+hole-punch camera.
+
+A **Hotspot** tile joins it, driving NetworkManager's shared-AP mode
+(`nmcli device wifi hotspot ssid Lumen password lumen-hotspot`, down via the `Hotspot` profile) and
+detected by looking for an active `802-11-wireless` connection named `Hotspot` rather than trusting
+a name. Two honest limits are in the UI rather than hidden: one radio cannot be client and access
+point at once, so turning it on drops the current Wi-Fi network, and it shares whatever the default
+route is — which means no internet for guests until mobile data works, hence the subtitle reads
+"Off, no data" when `ConnectionManager.Powered` is false. Password is fixed (`lumen-hotspot`) and
+should become generated-and-shown when there is a Wi-Fi panel worth the name.
+
+Verified with the owner's SIM in: `registered`, `lte`, `48`, `Attached: true`, `Powered: true`, no
+QML errors. Signal strength swings between 0x01 and 0x19 indoors with the case off.

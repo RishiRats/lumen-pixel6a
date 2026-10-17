@@ -354,17 +354,14 @@ WaylandCompositor {
                 id: statusBar
                 anchors { left: parent.left; right: parent.right; top: parent.top }
                 clock: comp.clockText
-                // Wi-Fi wins the slot when it is connected, since that is what
-                // carries traffic; otherwise show the cellular side. The bar is
-                // a narrow pill beside the hole-punch camera, so this is text
-                // rather than bars -- the design system has no signal glyph
-                // (Icons.qml), and inventing one is not allowed. DECISIONS 060.
-                network: sysStatus.wifi ? (sysStatus.networkName || "wifi")
-                         : !sysStatus.cellAvailable ? ""
-                         : sysStatus.cellStatus === "registered"
-                           ? ((sysStatus.cellOperator || "mobile")
-                              + (sysStatus.cellTech ? " " + sysStatus.cellTech.toUpperCase() : ""))
-                           : "No service"
+                network: sysStatus.wifi ? (sysStatus.networkName || "wifi") : ""
+                // Cellular sits beside Wi-Fi, not instead of it, each with its
+                // own glyph. DECISIONS 060.
+                cell: !sysStatus.cellAvailable ? ""
+                      : sysStatus.cellStatus === "registered"
+                        ? ((sysStatus.cellOperator || "mobile")
+                           + (sysStatus.cellTech ? " " + sysStatus.cellTech.toUpperCase() : ""))
+                        : "No service"
                 battery: sysStatus.battery
                 charging: sysStatus.charging
                 micInUse: false

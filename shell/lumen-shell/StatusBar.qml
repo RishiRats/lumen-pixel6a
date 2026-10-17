@@ -14,6 +14,10 @@ Item {
 
     property string clock: "--:--"
     property string network: ""
+    // Cellular gets its own icon and label rather than sharing the Wi-Fi slot:
+    // a phone shows both, and the owner looked for the signal while on Wi-Fi
+    // and found nothing. DECISIONS 060.
+    property string cell: ""
     property int battery: -1
     property bool charging: false
     property bool micInUse: false
@@ -62,6 +66,23 @@ Item {
             radius: 3
             color: Tokens.c.amber
             visible: bar.micInUse
+        }
+        Icon {
+            width: 14; height: 14
+            name: "signal"
+            Layout.preferredWidth: 14
+            Layout.preferredHeight: 14
+            color: Tokens.c.info
+            visible: bar.cell !== ""
+        }
+        Text {
+            text: bar.cell
+            color: Tokens.c.inkMuted
+            visible: bar.cell !== ""
+            // The operator name is short; let the SSID be the thing that
+            // shrinks when the pill runs out of room.
+            font { family: Tokens.fontFamily; pixelSize: Tokens.type.module.size
+                   weight: Font.Medium }
         }
         Icon {
             width: 14; height: 14

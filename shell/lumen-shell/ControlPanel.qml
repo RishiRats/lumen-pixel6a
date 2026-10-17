@@ -195,6 +195,26 @@ Item {
 
                 ControlTile {
                     Layout.fillWidth: true
+                    // Sharing, not receiving: the same radio cannot be client
+                    // and access point at once, so turning this on drops the
+                    // Wi-Fi connection. It shares the default route, which is
+                    // only useful for internet once mobile data works
+                    // (DECISIONS 059), hence the subtitle.
+                    glyph: "wifi"
+                    title: "Hotspot"
+                    subtitle: !controls.hotspotAvailable ? "No adapter"
+                              : controls.hotspot
+                                ? (controls.hotspotName || "On")
+                                : (controls.mobileData ? "Off" : "Off, no data")
+                    on: controls.hotspot
+                    enabled: controls.hotspotAvailable && !controls.airplane
+                    hasDetail: true
+                    onToggled: controls.setHotspot(!controls.hotspot)
+                    onDetail: { controls.openSettings(); panelRoot.closeRequested() }
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
                     glyph: "bluetooth"
                     title: "Bluetooth"
                     subtitle: controls.bluetoothAvailable
