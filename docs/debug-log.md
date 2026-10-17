@@ -520,3 +520,39 @@ What is left to find out is why the handles stack instead of following the caret
 same GTK apps over touch without this. The next thing to look at is damage: whether the handles are
 drawn into the app's own shm buffer and our compositor leaves stale pixels when the client repaints
 only part of it.
+
+## Trusty: what the secure side says, and three theories killed (2026-10-17)
+
+The TEE keeps its own log at `/dev/trusty-log0`, and it is the most useful thing on the device:
+
+    boot args 0x*** 0x*** 0x1000 0x0
+    initializing trusty (Project: slider, Build: 14479685, Built: 20:54:31 Nov 21 2025)
+    otp-proxy-srv: 155: service is online
+    validate_descr:1158: unexpected status 1
+
+Only **one** Trusty service comes online, and then the descriptor complaint. Downstream:
+`/dev/trusty-ipc-dev0` never appears, `GO_ONLINE` is never logged, the trusty IRQ (GICv3 13) reads
+**zero on every core**, GSA cannot open a TZ channel, the AoC never starts, there is no sound card.
+
+Killed since:
+
+1. **"It only starts once per TEE lifetime, so reboots fail."** A full cold boot (power off, press
+   power) fails identically. It is not a warm-reboot artifact.
+2. **"`trusty-ipc` binds the virtio device before `VIRTIO_START`, so the TEE sees status 1
+   (`VIRTIO_CONFIG_S_ACKNOWLEDGE`)."** Attractive -- `trusty_parse_device_descr()` really does
+   register the vdevs before `trusty_virtio_start()` -- but the boot log orders it the other way:
+   `trusty-virtio ... initializing done` (after START) comes *before* `trusty_ipc virtio0: vring0`
+   (at bind). So tipc binds after START, exactly as on stock. Also worth knowing: modules are
+   loaded by the **initramfs**, not the rootfs loader, so editing `/usr/local/sbin/lumen-load-vdlkm`
+   on the phone changes nothing at boot.
+3. **"Re-probe the device with virtio auto-bind off."** `echo 0 > /sys/bus/virtio/drivers_autoprobe`
+   then unbind/bind `trusty-virtio` **panics the kernel and reboots the phone**. Do not do this
+   again on a device you care about.
+
+Also contradictory and still unexplained: our side logs `initializing done` with no "failed to start
+virtio", so `SMC_SC_VIRTIO_START` returned success, while the TEE logged a rejection in the same
+breath. The next step is the instrumented `trusty-virtio.ko`/`trusty-ipc.ko` (prints on the return
+of GET_DESCR and START, and on any control message arriving), built with
+`tools/bazel build --config=bluejay --config=use_source_tree_aosp //private/google-modules/trusty:trusty`
+-- the plain `--config=bluejay` build fails because it tries to download GKI prebuilts from Google's
+internal server (501).
