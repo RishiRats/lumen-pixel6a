@@ -500,6 +500,15 @@ public:
         // (suspend_stats success=0). Left alone the panel stays lit at full
         // brightness for ever -- measured at 5 hours on, and a full battery
         // flat by morning. The shell is the only thing that can do it.
+        // Assert the backlight at startup. The shell assumes the screen is
+        // on, so if it restarts while the panel happens to be blanked (a
+        // crash, or a developer restarting it over SSH) the phone stays dark
+        // and the power key only toggles state that was already wrong.
+        write(QStringLiteral("/sys/class/backlight/panel0-backlight/bl_power"),
+              QStringLiteral("0"));
+        write(QStringLiteral("/sys/class/backlight/panel0-backlight/brightness"),
+              QString::number(m_brightness));
+
         m_idle.setSingleShot(true);
         connect(&m_idle, &QTimer::timeout, this, [this] {
             if (m_screenOn)
