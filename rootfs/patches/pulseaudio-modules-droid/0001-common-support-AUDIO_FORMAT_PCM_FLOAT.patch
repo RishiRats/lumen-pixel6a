@@ -1,4 +1,4 @@
-From 50112514eb10f9c1a83a334c60480a95d62cd89b Mon Sep 17 00:00:00 2001
+From dcbc55b19e596863c12f381cfa782dff7c3c6e2e Mon Sep 17 00:00:00 2001
 From: Rishi <rishi221002@gmail.com>
 Date: Sat, 17 Oct 2026 15:06:18 +0100
 Subject: [PATCH] common: support AUDIO_FORMAT_PCM_FLOAT

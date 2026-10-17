@@ -1,4 +1,4 @@
-From 008e4c3d93cb6e51b25084e16a6b981ffeab1d1d Mon Sep 17 00:00:00 2001
+From ea2b498b8a5a59a97801bb2ee9abdb9c4ccae7eb Mon Sep 17 00:00:00 2001
 From: Rishi <rishi221002@gmail.com>
 Date: Sat, 17 Oct 2026 15:20:06 +0100
 Subject: [PATCH] common: fall back to a format the port does offer
@@ -20,10 +20,10 @@ PulseAudio while the HAL plays another.
  1 file changed, 45 insertions(+), 3 deletions(-)
 
 diff --git a/src/common/droid-util.c b/src/common/droid-util.c
-index 540827f..42b3b2a 100644
+index 39ee096..4648153 100644
 --- a/src/common/droid-util.c
 +++ b/src/common/droid-util.c
-@@ -1200,6 +1200,9 @@ static bool compatible_port(const dm_config_port *port,
+@@ -1208,6 +1208,9 @@ static bool compatible_port(const dm_config_port *port,
                              audio_channel_mask_t *compatible_channel_mask) {
      const dm_config_profile *profile;
      void *state;
@@ -33,7 +33,7 @@ index 540827f..42b3b2a 100644
  
      pa_assert(port);
      pa_assert(port->port_type != DM_CONFIG_TYPE_MIX);
-@@ -1208,8 +1211,10 @@ static bool compatible_port(const dm_config_port *port,
+@@ -1216,8 +1219,10 @@ static bool compatible_port(const dm_config_port *port,
      pa_assert(compatible_channel_map);
      pa_assert(compatible_channel_mask);
  
@@ -44,7 +44,7 @@ index 540827f..42b3b2a 100644
  
      DM_LIST_FOREACH_DATA(profile, port->profiles, state) {
          uint32_t format = 0;
-@@ -1220,8 +1225,13 @@ static bool compatible_port(const dm_config_port *port,
+@@ -1228,8 +1233,13 @@ static bool compatible_port(const dm_config_port *port,
          if (!pa_convert_format(profile->format, CONV_FROM_HAL, &format))
              continue;
  
@@ -59,7 +59,7 @@ index 540827f..42b3b2a 100644
  
          if (profile->sampling_rates[0] == 0) {
              sample_rate_compatible = true;
-@@ -1308,6 +1318,22 @@ static bool compatible_port(const dm_config_port *port,
+@@ -1316,6 +1326,22 @@ static bool compatible_port(const dm_config_port *port,
          }
      } /* DM_LIST_FOREACH_DATA */
  
@@ -82,7 +82,7 @@ index 540827f..42b3b2a 100644
      return false;
  }
  
-@@ -1385,6 +1411,18 @@ static bool stream_config_fill(pa_droid_hw_module *hw,
+@@ -1393,6 +1419,18 @@ static bool stream_config_fill(pa_droid_hw_module *hw,
          *sample_spec = compatible_sample_spec;
      }
  
@@ -101,7 +101,7 @@ index 540827f..42b3b2a 100644
      pa_log_info("Using mix port \"%s\" with sample spec: %s %uch, %uHz",
                  mix_port->name,
                  pa_sample_format_to_string(compatible_sample_spec.format),
-@@ -1525,8 +1563,12 @@ pa_droid_stream *pa_droid_open_output_stream(pa_droid_hw_module *module,
+@@ -1533,8 +1571,12 @@ pa_droid_stream *pa_droid_open_output_stream(pa_droid_hw_module *module,
  
      option_audio_cal(module, mix_port->flags);
  

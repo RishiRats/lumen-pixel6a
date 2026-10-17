@@ -1298,13 +1298,10 @@ with `XDG_RUNTIME_DIR=/run/user/0` — the only instance the root-running shell 
 and `/vendor/etc/audio/` and the file is at `/vendor/etc/`. Volume control works
 (`set-sink-volume 70%` applies -9.29 dB).
 
-**Caveat to carry.** We build **upstream** 14.2.103, while Droidian ships its own fork of that
-version (`+git20240829212213.935726a`, not an upstream commit). Our module therefore lacks Droidian
-additions — `voice_virtual_stream` is gone, which had to be dropped from `default.pa` or the module
-fails to parse its arguments. That option concerns voice-call streams and the modem has never
-worked (DECISIONS 043), so nothing is lost today, but the patches should be rebased onto Droidian's
-fork before this is shipped, and an apt upgrade of `pulseaudio-modules-droid-modern` will overwrite
-our build. Originals are kept at `/var/backups/lumen-padroid-orig/`.
+**Caveat, since resolved (see 051).** The first build was of **upstream** 14.2.103, which lacks
+Droidian's additions — `voice_virtual_stream` had to be dropped from `default.pa` or the module
+fails to parse its own arguments. The series is now based on Droidian's fork instead, so that
+option is back. Originals are kept at `/var/backups/lumen-padroid-orig/`.
 
 **Still open:** the amps report `SPK_OUTPUT_POWER = 0` and `FIRMWARE_STATE = 0` even while playing
 audibly, and the amp DSP logs `Failed to parse legacy: -19` on its coefficient file, with no
@@ -1362,3 +1359,20 @@ buzz.
 - `voip_rx` (PCM_16_BIT, via the `communication` card profile) plays a genuinely clean tone to the
   speaker, which is what first proved the integer path was fine and the float path was not. It is a
   voice path, forced to mono at a fixed rate, so it is not a media sink.
+
+### 051 — The audio patches are based on Droidian's fork, and the package is held (2026-10-17)
+
+`droidian/pulseaudio-modules-droid-modern` branch `droidian` has HEAD **935726a**, which is exactly
+what Droidian ships as `14.2.103-1+droidian0+git20240829212213.935726a`. Both patches apply to it
+cleanly with `git am --3way`, so the series is now pinned there rather than to upstream
+`mer-hybris` 14.2.103, and `voice_virtual_stream=true` is back in `/etc/pulse/default.pa`.
+
+Measured after rebuilding from the fork: 440 Hz energy 1057 against 0.42 at 1500 Hz at full volume,
+and 11.4x quieter at 25% — the same as the upstream build, so nothing was lost or gained in sound
+quality by the rebase; what it buys is parity with the distribution.
+
+`pulseaudio-modules-droid-modern` is now **`apt-mark hold`**-ed. Without that, a routine
+`apt upgrade` would replace our six `.so` files with Droidian's unpatched ones and the phone would
+go silent again with no obvious cause. `rootfs/patches/pulseaudio-modules-droid/README.md` records
+the pinned base, the build recipe, the six files to install, and the microphone-loopback method for
+checking the result.
