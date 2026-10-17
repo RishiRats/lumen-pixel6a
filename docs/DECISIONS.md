@@ -1311,3 +1311,54 @@ audibly, and the amp DSP logs `Failed to parse legacy: -19` on its coefficient f
 `R-cs35l41-dsp1-spk-prot.bin` on the vendor partition for the second amp. Sound works regardless,
 so this is now a quality question (speaker protection, calibration, maximum safe volume) rather
 than a blocker.
+
+### 050 — The "buzzing" was my own bug, and how to measure audio objectively (2026-10-17)
+
+**Correction to 049.** The speaker did make a noise, so audio was called working. It was not: the
+output was a loud distorted buzz whose level ignored the signal entirely. Measured, not guessed --
+a file 20 dB quieter came out of the speaker at the same level, and 25% volume sounded identical to
+100%.
+
+**Cause, and it was ours.** `stream_config_fill()` converts the PA sample format to a HAL format
+*before* calling `compatible_port()`, then overwrites `*sample_spec` with whatever the port settled
+on -- but leaves `hal_audio_format` holding the conversion of the *original* request. With patch
+0002 substituting float for the requested s16, the HAL was told `AUDIO_FORMAT_PCM_16_BIT` (1) while
+PulseAudio fed it `float32le`. The log said so plainly and was misread at first:
+
+    Opened droid output stream ... format: 5 (1)      <- PA format 5 = float32le, HAL format 1 = PCM_16_BIT
+
+Float bytes read as 16-bit integers sit near full scale whatever the amplitude, which is exactly
+the measured signature. The HAL's `PCM_FLOAT` support was never broken. Fixed by recomputing
+`hal_audio_format` after the format may have changed (folded into patch 0002).
+
+**Verified afterwards, on the default sink:**
+
+| volume | mic rms | 440 Hz (the tone) | 1500 Hz (distortion) |
+|---|---|---|---|
+| 100% | 1740 | **1119** | 0.44 |
+| 25% | 151 | 96.7 | 0.01 |
+
+Clean tone, and 25% is 11.5x quieter -- correct for PulseAudio's cubic volume. Before the fix the
+same test gave 440 Hz = 2.98 against 1500 Hz = 15.36.
+
+**How to measure this without ears, which is how all of the above was settled.** The microphone
+works, so the phone can record its own speaker:
+
+    parecord --device=source.primary_input --file-format=wav --rate=48000 --channels=1 /tmp/r.wav &
+    paplay --device=<sink> /tmp/tone.wav
+
+Then a Goertzel filter over the recording gives the energy at the tone's frequency against a
+neighbouring one. A clean tone shows 440 Hz >> 1500 Hz; distortion shows the reverse. Always take a
+silence control first: the noise floor here is about rms 12 (-68 dBFS), and streaming digital
+silence also gives rms ~15, which is what proves the output is signal-driven rather than a constant
+buzz.
+
+**Dead ends, measured and discarded:**
+- `flat-volumes = no` -- not the cause of the unresponsive volume; it was left enabled only because
+  the default is `yes`, and the one odd reading that suggested it was the owner pressing the volume
+  key mid-test.
+- The `raw` mix port (PCM_32_BIT) can be enabled by patching `output_enabled()`, which explicitly
+  rejects `AUDIO_OUTPUT_FLAG_RAW`, and a sink does appear -- but it is **silent**. Reverted.
+- `voip_rx` (PCM_16_BIT, via the `communication` card profile) plays a genuinely clean tone to the
+  speaker, which is what first proved the integer path was fine and the float path was not. It is a
+  voice path, forced to mono at a fixed rate, so it is not a media sink.

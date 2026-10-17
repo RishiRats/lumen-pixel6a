@@ -1,4 +1,4 @@
-From 702da644731bbc9e8ef2cd904a62fd5ab0902543 Mon Sep 17 00:00:00 2001
+From 008e4c3d93cb6e51b25084e16a6b981ffeab1d1d Mon Sep 17 00:00:00 2001
 From: Rishi <rishi221002@gmail.com>
 Date: Sat, 17 Oct 2026 15:20:06 +0100
 Subject: [PATCH] common: fall back to a format the port does offer
@@ -16,11 +16,11 @@ output->sample_spec rather than what was asked for -- the input path
 already does this, and without it the sink advertises one format to
 PulseAudio while the HAL plays another.
 ---
- src/common/droid-util.c | 36 +++++++++++++++++++++++++++++++++---
- 1 file changed, 33 insertions(+), 3 deletions(-)
+ src/common/droid-util.c | 48 ++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 45 insertions(+), 3 deletions(-)
 
 diff --git a/src/common/droid-util.c b/src/common/droid-util.c
-index 540827f..008bec3 100644
+index 540827f..42b3b2a 100644
 --- a/src/common/droid-util.c
 +++ b/src/common/droid-util.c
 @@ -1200,6 +1200,9 @@ static bool compatible_port(const dm_config_port *port,
@@ -82,7 +82,26 @@ index 540827f..008bec3 100644
      return false;
  }
  
-@@ -1525,8 +1551,12 @@ pa_droid_stream *pa_droid_open_output_stream(pa_droid_hw_module *module,
+@@ -1385,6 +1411,18 @@ static bool stream_config_fill(pa_droid_hw_module *hw,
+         *sample_spec = compatible_sample_spec;
+     }
+ 
++    /* compatible_port() may have settled on a different format than the one
++     * asked for, so convert again: config->format must describe what will
++     * actually be written. Otherwise the HAL opens a stream in the originally
++     * requested format while PulseAudio feeds it another, which on the Pixel 6a
++     * meant a PCM_16_BIT stream fed float32 -- audible as a loud buzz whose
++     * level ignores the signal, since float bytes read as integers are near
++     * full scale whatever the amplitude. */
++    if (!pa_convert_format(sample_spec->format, CONV_FROM_PA, &hal_audio_format)) {
++        pa_log_warn("Sample spec format %u not supported.", sample_spec->format);
++        goto fail;
++    }
++
+     pa_log_info("Using mix port \"%s\" with sample spec: %s %uch, %uHz",
+                 mix_port->name,
+                 pa_sample_format_to_string(compatible_sample_spec.format),
+@@ -1525,8 +1563,12 @@ pa_droid_stream *pa_droid_open_output_stream(pa_droid_hw_module *module,
  
      option_audio_cal(module, mix_port->flags);
  
