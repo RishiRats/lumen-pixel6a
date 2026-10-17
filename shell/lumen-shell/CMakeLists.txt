@@ -35,6 +35,7 @@ qt_add_qml_module(lumen-shell
         Banner.qml
         Osd.qml
         LockScreen.qml
+        PowerMenu.qml
         Motion.qml
         Keyboard.qml
         Key.qml

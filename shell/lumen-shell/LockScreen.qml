@@ -64,6 +64,15 @@ Item {
 
     Timer { id: trySoon; interval: 180; onTriggered: lock.attempt() }
 
+    // Nothing behind the lock screen may see a tap, whatever its opacity or
+    // z-order says. This sits at the bottom of the lock's own stack and eats
+    // everything the lock's own controls do not take.
+    MouseArea {
+        anchors.fill: parent
+        onClicked: {}
+        onPressed: (m) => m.accepted = true
+    }
+
     // ---- the quiet face --------------------------------------------------
     Column {
         id: face

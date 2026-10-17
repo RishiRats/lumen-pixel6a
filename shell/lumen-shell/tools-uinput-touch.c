@@ -119,6 +119,31 @@ static int pointer_click(int x, int y)
     return 0;
 }
 
+static int keyboard_key_held(int code, int ms)
+{
+    fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    if (fd < 0) { perror("open /dev/uinput"); return 1; }
+    ioctl(fd, UI_SET_EVBIT, EV_KEY);
+    for (int c = 1; c < 128; ++c)
+        ioctl(fd, UI_SET_KEYBIT, c);
+    struct uinput_setup setup = { 0 };
+    setup.id.bustype = BUS_VIRTUAL;
+    setup.id.vendor = 0x1d6b;
+    setup.id.product = 0x0003;
+    strcpy(setup.name, "lumen virtual keyboard");
+    if (ioctl(fd, UI_DEV_SETUP, &setup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
+        perror("uinput keyboard"); return 1;
+    }
+    nap(1200);
+    emit(EV_KEY, code, 1); sync_report();
+    nap(ms);                      /* long enough for a hold to register */
+    emit(EV_KEY, code, 0); sync_report();
+    printf("key %d held %dms\n", code, ms);
+    nap(400);
+    ioctl(fd, UI_DEV_DESTROY); close(fd);
+    return 0;
+}
+
 static int keyboard_key(int code)
 {
     fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
@@ -147,7 +172,7 @@ static int keyboard_key(int code)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s tap X Y | swipe X1 Y1 X2 Y2 [ms] | click X Y | key CODE\n",
+        fprintf(stderr, "usage: %s tap X Y | swipe X1 Y1 X2 Y2 [ms] | click X Y | key CODE | keyhold CODE MS\n",
                 argv[0]);
         return 2;
     }
@@ -155,6 +180,8 @@ int main(int argc, char **argv)
         return pointer_click(atoi(argv[2]), atoi(argv[3]));
     if (!strcmp(argv[1], "key") && argc >= 3)
         return keyboard_key(atoi(argv[2]));
+    if (!strcmp(argv[1], "keyhold") && argc >= 4)
+        return keyboard_key_held(atoi(argv[2]), atoi(argv[3]));
 
     fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
     if (fd < 0) {

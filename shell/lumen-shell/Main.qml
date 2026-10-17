@@ -60,6 +60,10 @@ WaylandCompositor {
                 id: home
                 anchors.fill: parent
                 visible: !appLayer.hasApp
+                // An item at opacity 0 is still hit-testable: without this the
+                // lock screen's dim torch and camera buttons landed on the
+                // favourites underneath and opened Console and Calculator.
+                enabled: !comp.locked
                 opacity: comp.locked ? 0 : 1
                 Behavior on opacity { NumberAnimation { duration: Motion.unlock } }
                 transform: Translate {
@@ -86,6 +90,8 @@ WaylandCompositor {
                           bottomMargin: Tokens.gestureH }
                 apps: comp.openApps
                 current: comp.currentApp
+                enabled: !comp.locked
+                visible: !comp.locked
             }
 
             // ---- recents -------------------------------------------------
@@ -240,6 +246,23 @@ WaylandCompositor {
 
             }
 
+            // The power key held down: above everything, including the lock
+            // screen -- turning a phone off should never need unlocking it.
+            PowerMenu {
+                anchors.fill: parent
+                open: comp.powerMenu
+                onDismissed: comp.powerMenu = false
+                onLockRequested: {
+                    comp.powerMenu = false
+                    comp.refreshLockCounts()
+                    comp.locked = true
+                    lockScreen.reset()
+                    powerManager.setScreenOn(false)
+                }
+                onRestartRequested: { comp.powerMenu = false; controls.restart() }
+                onPowerOffRequested: { comp.powerMenu = false; controls.powerOff() }
+            }
+
             // Volume and brightness say what they did, then go away.
             Osd {
                 id: osd
@@ -261,6 +284,12 @@ WaylandCompositor {
                     } else {
                         powerManager.setScreenOn(true)
                     }
+                }
+
+                function onPowerKeyHeld() {
+                    if (!powerManager.screenOn)
+                        return
+                    comp.powerMenu = true
                 }
 
                 function onIdleTimeout() {
@@ -504,6 +533,7 @@ WaylandCompositor {
 
     // ---- lock -------------------------------------------------------------
     property bool locked: false
+    property bool powerMenu: false
 
     onLockedChanged: {
         if (!locked)
@@ -513,6 +543,7 @@ WaylandCompositor {
         controlsProgress = 0
         notifyProgress = 0
         recentsProgress = 0
+        powerMenu = false
         banner.hide()
         home.closePeek()
     }

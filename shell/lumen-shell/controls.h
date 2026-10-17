@@ -123,6 +123,15 @@ public:
         QProcess::startDetached(QStringLiteral("gnome-control-center"), {});
     }
 
+    Q_INVOKABLE void restart()
+    {
+        QDBusInterface login(QStringLiteral("org.freedesktop.login1"),
+                             QStringLiteral("/org/freedesktop/login1"),
+                             QStringLiteral("org.freedesktop.login1.Manager"),
+                             QDBusConnection::systemBus());
+        login.call(QStringLiteral("Reboot"), true);
+    }
+
     Q_INVOKABLE void powerOff()
     {
         QDBusInterface login(QStringLiteral("org.freedesktop.login1"),
