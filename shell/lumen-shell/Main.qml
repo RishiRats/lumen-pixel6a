@@ -229,6 +229,17 @@ WaylandCompositor {
                 onUnlocked: comp.locked = false
             }
 
+            // The keyboard: shown when a client focuses a text field, above
+            // the apps but below the lock screen.
+            Keyboard {
+                id: keyboard
+                anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+                visible: imBridge.wantsInput && !comp.locked
+                seat: comp.defaultSeat
+                onDismissRequested: imBridge.dismiss()
+
+            }
+
             // Volume and brightness say what they did, then go away.
             Osd {
                 id: osd
@@ -748,6 +759,12 @@ WaylandCompositor {
     property int uidCounter: 0
     readonly property ListModel openApps: openAppsModel
     property int currentApp: -1
+
+    // Without these the compositor never advertises text-input, Qt never
+    // creates the extension the bridge looks for, and the keyboard never knows
+    // a field was focused. v3 is what GTK4 uses; v2 is there for older clients.
+    TextInputManagerV3 {}
+    TextInputManager {}
 
     XdgShell {
         onToplevelCreated: (toplevel, xdgSurface) => {

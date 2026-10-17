@@ -36,6 +36,8 @@ qt_add_qml_module(lumen-shell
         Osd.qml
         LockScreen.qml
         Motion.qml
+        Keyboard.qml
+        Key.qml
 )
 
 # Clearing a wl_surface's role needs one private Qt member (SurfaceRoleFix in
