@@ -564,6 +564,7 @@ signals:
     void screenOnChanged();
     void powerKeyPressed();
     void powerKeyHeld();
+    void volumeKeyPressed(int delta);   // +1 up, -1 down
     void idleTimeout();
     void brightnessChanged();
 
@@ -597,6 +598,14 @@ protected:
                         emit powerKeyPressed();   // short press: screen on/off
                 }
                 return true;   // never pass the power key to an app
+            }
+
+            // Volume keys are the shell's too: a phone's volume is a system
+            // control, not something the focused app gets to see.
+            if (key->key() == Qt::Key_VolumeUp || key->key() == Qt::Key_VolumeDown) {
+                if (event->type() == QEvent::KeyPress)
+                    emit volumeKeyPressed(key->key() == Qt::Key_VolumeUp ? 1 : -1);
+                return true;
             }
         }
         return QObject::eventFilter(watched, event);

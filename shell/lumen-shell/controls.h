@@ -107,6 +107,17 @@ public:
         recheck();
     }
 
+    // There is no audio server answering yet; this is here so the OSD and the
+    // control panel have one place to call when there is (DECISIONS 031).
+    Q_INVOKABLE void setVolume(int percent)
+    {
+        if (!m_volumeAvailable)
+            return;
+        m_volume = qBound(0, percent, 100);
+        emit changed();
+        run("pactl", {"set-sink-volume", "@DEFAULT_SINK@", QString::number(m_volume) + "%"});
+    }
+
     Q_INVOKABLE void openSettings()         // the panel's own settings button
     {
         QProcess::startDetached(QStringLiteral("gnome-control-center"), {});

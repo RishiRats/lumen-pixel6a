@@ -204,6 +204,39 @@ WaylandCompositor {
                 }
             }
 
+            // Volume and brightness say what they did, then go away.
+            Osd {
+                id: osd
+                anchors.fill: parent
+            }
+
+            Connections {
+                target: powerManager
+
+                function onVolumeKeyPressed(delta) {
+                    if (!controls.volumeAvailable) {
+                        // Nothing answers on the audio side yet (DECISIONS
+                        // 031), so say so rather than move a bar that means
+                        // nothing.
+                        osd.show("volume", "Volume", 0, true)
+                        return
+                    }
+                    const next = Math.max(0, Math.min(100, controls.volume + delta * 5))
+                    controls.setVolume(next)
+                    osd.show("volume", "Volume", next, false)
+                }
+
+                function onBrightnessChanged() {
+                    // Only when the slider that changed it is not on screen.
+                    if (comp.controlsProgress > 0.1)
+                        return
+                    const min = powerManager.brightnessMin
+                    const span = powerManager.brightnessMax - min
+                    osd.show("sun", "Brightness",
+                             Math.round((powerManager.brightness - min) / span * 100), false)
+                }
+            }
+
             // A banner sits above everything but the status bar.
             Banner {
                 id: banner
