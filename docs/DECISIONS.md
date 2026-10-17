@@ -950,3 +950,45 @@ What is missing, in the order it blocks:
 call is not "a usable phone" whatever else works. It goes on the roadmap as its own piece of work,
 starting from (1), since the modem being offline makes everything after it moot. Audio and sensors
 are worked first because their failures are better understood and they are needed for a call anyway.
+
+### 044 — Audio and sensors are the same bug: AoC never starts because GSA cannot reach Trusty (2026-10-17)
+
+**Finding.** "The audio HAL returns EINVAL" turned out to be the last link in a chain, and the chain
+also explains the sensors. Traced on the device, from the top down:
+
+1. PulseAudio's droid module loads the right HAL (`audio.primary.gs101.so` -- `ro.board.platform`
+   resolves to `gs101` through hybris) and then `adev_open` fails with EINVAL.
+2. `strace` shows why: the HAL opens `/dev/snd/controlC0..7` and every one is **ENOENT**.
+   `/proc/asound/cards` says "no soundcards"; `/dev/snd` holds only `timer`.
+3. The ALSA card would be registered by `aoc_alsa_dev`, which **is loaded** -- along with
+   `aoc_core`. The card never appears because the AoC itself is not running:
+
+       aoc 19000000.aoc: Loading signed aoc image
+       aoc 19000000.aoc: GSA: Failed to start AOC: -5
+
+4. GSA cannot authenticate the image because it cannot talk to the secure side:
+
+       gsa 17c90000.gsa-ns: TZ: failed (-2) to create chan
+       gsa 17c90000.gsa-ns: TZ: failed (-2) to connect
+
+5. And that is because **there is no Trusty IPC device**. Trusty itself is alive -- the kernel logs
+   `trusty version: Project: slider, Build: 14479685`, negotiates `api version: 5`, registers
+   `/dev/trusty-log0` and sets up the tipc virtio vrings on `virtio0` (device id 0x000d) -- but no
+   tipc device is ever announced: `/proc/misc` lists only `trusty-log0`, and `/dev/trusty-ipc-dev0`
+   does not exist. Every `tipc_create_channel` therefore returns ENOENT.
+
+**Why this matters beyond audio.** The AoC is also the sensor hub on Tensor, so "sensors do not
+work" and "audio does not work" are one blocker, not two. `edgetpu abrolhos: GSA failed to retrieve
+current status: -5` is the same root as well.
+
+**Ruled out:** module load order (the loader retries until symbols resolve, and `gsa` is loaded in
+the end), the HAL library being the stub (`ro.board.platform` resolves and the gs101 HAL loads), the
+AoC daemons (`aocd`/`aocxd` run and four audio HALs register in `lshal`), and the container's audio
+service holding the device (stopping it changes nothing). Reloading `trusty-ipc` live is impossible:
+`gsa`, `aoc_core`, `samsung_dma_heap`, `abrolhos`, `ufs_exynos_gs` and `sjtag_driver` all hold it.
+
+**Next, in order.** Find why the TEE announces no tipc device to a kernel it otherwise talks to:
+compare the DTB our boot image carries against stock for the trusty/tipc nodes and their reserved
+memory, then check whether the secure side gates tipc on the verified-boot state -- if it does, AoC
+(and audio, and sensors) may need the custom AVB key and a relocked bootloader, which is Stage 6
+work and would change what Stage 2 can promise.
