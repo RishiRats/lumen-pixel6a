@@ -71,7 +71,54 @@ if ! pgrep -x rfsd >/dev/null; then
 fi
 pgrep -x rfsd >/dev/null && echo "rfsd running" || echo "WARNING: rfsd did not start"
 
-echo
-echo "The CP is up. Calls/SMS/data still need a client that speaks SIT:"
-echo "  rild_exynos exits because vendor.samsung_slsi...radioExternal is not on"
-echo "  this device, and ofono's binder plugin wants a HIDL radio HAL."
+# 5. the RIL. It needs /linkerconfig/ld.config.txt to exist or it dies five
+#    seconds in, unable to find libicuuc.so from the i18n apex (DECISIONS 057).
+#
+#    CAVEAT: the generated config does not match our /android/ bind-mount layout,
+#    so while it is mounted `/system/bin/service` and `lshal` cannot link at all.
+#    PulseAudio is unaffected (verified across a restart). /linkerconfig is a
+#    tmpfs, so this lasts only until the next reboot. Generating a layout-correct
+#    config in lumen-android-prepare is the proper fix and would also silence the
+#    linker warning every hybris client prints.
+if [[ ! -s /linkerconfig/ld.config.txt ]]; then
+	mkdir -p /linkerconfig
+	mount -t tmpfs tmpfs /linkerconfig 2>/dev/null || true
+	/apex/com.android.runtime/bin/linkerconfig --target /linkerconfig >/dev/null 2>&1 \
+		|| echo "note: linkerconfig failed; the RIL will not stay up"
+fi
+
+# Run it ourselves rather than via init's ril-daemon: that service runs it as
+# user radio, where it still dies, and it needs no -l because
+# vendor.rild.libpath is already libsitril.so.
+if ! pgrep -x rild_exynos >/dev/null; then
+	systemctl reset-failed lumen-rild.service 2>/dev/null || true
+	systemd-run --unit=lumen-rild /vendor/bin/hw/rild_exynos >/dev/null 2>&1
+	for _ in $(seq 1 20); do
+		pgrep -x rild_exynos >/dev/null && break
+		sleep 1
+	done
+fi
+pgrep -x rild_exynos >/dev/null && echo "rild running" || echo "WARNING: rild did not start"
+
+# 6. ofono, with the AIDL-capable plugin from /opt/lumen-radio (DECISIONS 058).
+systemctl restart ofono
+# Wait for the modem object itself, not just for org.ofono to answer: the name
+# appears several seconds before /ril_0 does.
+for _ in $(seq 1 30); do
+	gdbus call --system -d org.ofono -o /ril_0 \
+		-m org.ofono.Modem.GetProperties >/dev/null 2>&1 && break
+	sleep 1
+done
+
+if gdbus call --system -d org.ofono -o /ril_0 -m org.ofono.Modem.GetProperties >/dev/null 2>&1; then
+	echo "ofono has the modem:"
+	gdbus call --system -d org.ofono -o /ril_0 -m org.ofono.Modem.GetProperties \
+		| tr ',' '\n' | grep -E "Online|Powered|Revision" | sed 's/^/  /'
+	# Powering the radio on is what lets it register once a SIM is in.
+	gdbus call --system -d org.ofono -o /ril_0 -m org.ofono.Modem.SetProperty \
+		Online "<true>" >/dev/null 2>&1 || true
+	echo "  SIM: $(gdbus call --system -d org.ofono -o /ril_0 \
+		-m org.ofono.SimManager.GetProperties 2>/dev/null | head -c 200)"
+else
+	echo "WARNING: ofono did not expose /ril_0 -- see journalctl -u ofono"
+fi
