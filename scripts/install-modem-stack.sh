@@ -57,5 +57,17 @@ Environment=LD_LIBRARY_PATH=/opt/lumen-radio/lib
 ExecStartPre=
 CONF
 
+# Bring the whole stack up with the radios, so "Start radios" gives telephony.
+install -m755 "$(dirname "$0")/lumen-modem-up.sh" /usr/local/sbin/lumen-modem-up
+install -m644 "$(dirname "$0")/lumen-modem.service" /etc/systemd/system/lumen-modem.service
+install -d /etc/systemd/system/lumen-android.service.d
+cat > /etc/systemd/system/lumen-android.service.d/20-modem.conf <<'CONF'
+[Unit]
+Wants=lumen-modem.service
+CONF
+
 systemctl daemon-reload
-echo "installed. bring the stack up with scripts/lumen-modem-up.sh"
+systemctl enable lumen-modem.service 2>/dev/null || true
+echo "installed. the modem now comes up with the radios (lumen-android.service)."
+echo "note: incoming calls need gnome-calls running; the shell starts it with"
+echo "      --daemon at session start (DECISIONS 059)."

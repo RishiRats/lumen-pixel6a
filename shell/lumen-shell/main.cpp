@@ -127,7 +127,7 @@ int main(int argc, char *argv[])
     // Apps talk to org.freedesktop.Notifications on the shell's own session
     // bus, so the name can only be claimed once that bus exists.
     QObject::connect(&launcher, &Launcher::sessionBusReady, &app,
-                     [&notifier](const QString &address) {
+                     [&notifier, &launcher](const QString &address) {
         auto bus = QDBusConnection::connectToBus(address, QStringLiteral("lumen-session"));
         if (!bus.isConnected()) {
             qWarning("lumen: cannot reach the app session bus for notifications");
@@ -145,18 +145,19 @@ int main(int argc, char *argv[])
         // adapter powered and discoverable. We are not a GNOME session, so
         // nothing else starts gsd-rfkill; start it on our own bus. Harmless if
         // the binary is absent (DECISIONS 053).
-        if (QFile::exists(QStringLiteral("/usr/libexec/gsd-rfkill"))) {
-            // It has to land on the app bus, which is not in our own
-            // environment -- the launcher only puts it into the children's.
-            auto env = QProcessEnvironment::systemEnvironment();
-            env.insert(QStringLiteral("DBUS_SESSION_BUS_ADDRESS"), address);
-            auto *rfkill = new QProcess;
-            rfkill->setProcessEnvironment(env);
-            rfkill->setProgram(QStringLiteral("/usr/libexec/gsd-rfkill"));
-            rfkill->setStandardOutputFile(QProcess::nullDevice());
-            rfkill->setStandardErrorFile(QProcess::nullDevice());
-            rfkill->start();
-        }
+        if (QFile::exists(QStringLiteral("/usr/libexec/gsd-rfkill")))
+            launcher.launch({QStringLiteral("/usr/libexec/gsd-rfkill")}, true);
+
+        // Answer incoming calls without the user opening the dialler first.
+        // gnome-calls is the telephony UI (its ofono provider plugin talks to
+        // our stack, DECISIONS 058); --daemon starts it with no window, and it
+        // presents itself when a call arrives. It must go through the launcher,
+        // not QProcess: started with a bare environment it aborts with "the
+        // server doesn't advertise the android_wlegl global!", because without
+        // LIBGL_ALWAYS_SOFTWARE/GALLIUM_DRIVER/GSK_RENDERER=cairo GTK takes the
+        // hybris EGL path instead of shm (DECISIONS 030, 059).
+        if (QFile::exists(QStringLiteral("/usr/bin/gnome-calls")))
+            launcher.launch({QStringLiteral("gnome-calls"), QStringLiteral("--daemon")}, true);
     });
 
     engine.loadFromModule("LumenShell", "Main");

@@ -1696,3 +1696,65 @@ already built on the phone — not a port, and not new code.
 layout-correct linker config in `lumen-android-prepare`; then ofono should bind the radio and a SIM
 can finally be tested. There is still no SIM in the phone, which is needed for registration, calls,
 SMS or data.
+
+### 059 — Lumen makes and receives phone calls (2026-10-17)
+
+**Tested on the owner's own SIM, and it worked.** Incoming and outgoing calls both connect, and the
+audio was reported "flawless" in both directions — their voice reached the other party and the
+other party came out of the speaker. In-call audio needed **nothing extra**: the RIL routes it
+through the same AoC path PulseAudio set up (048-051), so the Whitechapel audio-extension worry of
+056 never materialised.
+
+**The chain, all of it:**
+
+    cbd -t s5100sit        CP boots, modem_state ONLINE          (055)
+    rfsd                   serves the CP's remote filesystem     (055)
+    linkerconfig           generated, or rild cannot find libicuuc.so  (057)
+    rild_exynos            attaches to umts_ipc0/umts_ipc1       (057)
+    ofono + our plugins    AIDL radio, /ril_0 with the real IMEI (058)
+    gnome-calls --daemon   the telephony UI                      (this entry)
+
+**Registration, measured:** `Status: registered`, `Technology: lte`, `Name: 48`, MCC 272 / MNC 05,
+`CellId` changing as it handed over between cells, `Strength` 1-9% (case off, indoors). SIM read
+fully: ICCID, IMSI, operator, `PinRequired: none`. `ConnectionManager` reported `Attached: true`.
+An incoming call arrived as `CallAdded ... State: 'incoming'` with the caller's number, went
+`active` when answered, and an outbound call went `dialing -> alerting`.
+
+**Two things the owner found, which matter more than the happy path:**
+
+1. **Every call leaves a dead card in Recents.** Each call creates a new gnome-calls toplevel, and
+   when the call ends the card stays and cannot be swiped away. The shell appends to
+   `openAppsModel` in `XdgShell.onToplevelCreated` and only removes on the delegate's
+   `onSurfaceDestroyed` (`AppLayer.qml`), but GTK does not destroy the xdg_surface when a call
+   window closes — it unmaps and keeps it, which is also what DECISIONS 040 relies on for ordinary
+   apps ("closing an app puts its window away; the shell never kills it"). For a dialler that opens
+   a window per call, that policy accumulates junk. **Fix to try:** treat an unmapped toplevel as
+   closed for Recents purposes (drop entries whose surface has no buffer), or key the model on
+   appId so a second window of the same app replaces the first. Needs testing with a SIM in.
+
+2. **The stack does not survive a CP reboot.** After `cbd` re-boots the modem, ofono logs
+   `Querying PIN authentication state failed` and the SIM only reads as far as its ICCID: no IMSI,
+   no `NetworkRegistration`/`MessageManager`/`ConnectionManager`, and the dialler's buttons grey
+   out. The only recovery found was **physically re-seating the SIM** with the stack running, which
+   drives a full SIM init. So the bring-up order matters and should be done once: rfsd, then cbd,
+   then rild, then ofono. This is the most important thing to fix before telephony is dependable.
+
+**What does not work yet.** Mobile data: `ConnectionContext.SetProperty Active` returns
+`org.ofono.Error.NotImplemented`, so the binder plugin's GPRS-context path is not wired for this
+setup. Also, nothing in the shell shows cellular state — no signal strength, operator or data
+toggle — because the status bar and control panel predate the modem. ofono now exposes all of it
+(`NetworkRegistration.Strength`/`Name`, `ConnectionManager.Powered`), so this is ordinary shell work.
+
+**Persistence, as far as it can go.** `lumen-modem.service` runs the bring-up and is pulled in by
+`lumen-android.service`, so tapping "Start radios" now boots the modem and starts telephony. It
+cannot be done at boot: the container still must not start there (DECISIONS 025). The shell starts
+`gnome-calls --daemon` and `gsd-rfkill` itself, through its own `Launcher` — a bare environment
+makes gnome-calls abort with "the server doesn't advertise the android_wlegl global!", because
+without `LIBGL_ALWAYS_SOFTWARE`/`GALLIUM_DRIVER`/`GSK_RENDERER=cairo` GTK takes the hybris EGL path
+instead of shm (DECISIONS 030).
+
+**EFS was never written.** The RAM-copy experiment (a tmpfs over `/mnt/vendor/efs`) made things
+*worse* — the SIM read back only partially — and was reverted; `nv_normal.bin` and
+`nv_protected.bin` md5s were verified identical to the originals afterwards. The real partition
+stays read-only during CP boot, and that is sufficient. Backups from before any of this:
+`~/lumen-backups/pre-modem-20261017/`.

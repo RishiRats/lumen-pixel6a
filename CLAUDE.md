@@ -135,6 +135,14 @@ Create directories as stages need them — don't scaffold empty trees up front.
   `lumen-pulseaudio.service` (the shell is root, so that is the only instance it can reach), and the
   shell's volume control is live. Caveat: we build **upstream** 14.2.103 while Droidian ships a fork
   of it, so an apt upgrade will overwrite our module; originals in `/var/backups/lumen-padroid-orig/`.
+- **2026-10-17 (evening): the phone makes and receives calls**, tested on the owner's own SIM --
+  registered on LTE ("48", MCC 272/MNC 05), full SIM read, incoming and outgoing calls connecting
+  with **good audio both ways** and no extra work for in-call routing (DECISIONS 055-059). The chain
+  is `cbd -t s5100sit` -> `rfsd` -> generated linkerconfig -> `rild_exynos` -> ofono with upstream
+  AIDL plugins -> `gnome-calls --daemon`. Bluetooth works too (`hci0`, DECISIONS 053), and the shell
+  now starts `gnome-calls` and `gsd-rfkill` itself. Known broken: every call leaves an unremovable
+  card in Recents; a CP reboot breaks SIM init until the SIM is re-seated; mobile data returns
+  `NotImplemented`; no cellular indicator or data toggle in the shell.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1

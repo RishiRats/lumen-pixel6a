@@ -1,0 +1,17 @@
+[Unit]
+Description=Lumen: boot the modem and bring up telephony
+# Pulled in by lumen-android.service (the "Start radios" path), never at boot:
+# cbd, rfsd and rild are vendor binaries that need the container's libhybris and
+# properties, and the container must not start at boot (DECISIONS 025).
+After=lumen-android.service
+PartOf=lumen-android.service
+ConditionPathExists=/dev/umts_boot0
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/lumen-modem-up
+TimeoutStartSec=300
+
+[Install]
+WantedBy=lumen-android.service
