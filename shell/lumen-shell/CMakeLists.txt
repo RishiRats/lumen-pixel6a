@@ -25,7 +25,6 @@ qt_add_qml_module(lumen-shell
         AppRail.qml
         Home.qml
         AppLayer.qml
-        Launcher.qml
         Recents.qml
         ControlPanel.qml
         ControlTile.qml

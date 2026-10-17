@@ -1,6 +1,11 @@
 import QtQuick
 
 // Home: the clock, your favourite apps and the A-Z rail. Nothing else.
+//
+// There is no launcher any more (the owner found it useless): every app is one
+// scrub of the rail away. Favourites and the scrubbed letter's apps share the
+// same column and cross over into each other, so it reads as one list changing
+// its mind rather than a panel opening over home.
 Item {
     id: home
 
@@ -13,10 +18,21 @@ Item {
 
     signal open(string appId)
 
+    function closePeek() { rail.closePeek() }
+
+    // 0 while home is showing favourites, 1 while it is showing a letter.
+    // Not readonly: a Behavior cannot attach to one.
+    property real peek: rail.peeking ? 1 : 0
+    Behavior on peek {
+        NumberAnimation { duration: 160; easing.type: Easing.OutCubic }
+    }
+
     Column {   // clock, top-left, with the date and weather under it
         anchors { left: parent.left; top: parent.top
                   leftMargin: Tokens.space6; topMargin: Tokens.statusbarH + Tokens.space6 }
         spacing: Tokens.space2
+        // The clock steps back while the rail is in use, but never disappears.
+        opacity: 1 - home.peek * 0.55
 
         Text {
             text: home.clock
@@ -50,68 +66,92 @@ Item {
         }
     }
 
-    Favorites {
-        id: favorites
+    // ---- the one column: favourites, or the scrubbed letter ---------------
+    Item {
+        id: listArea
         anchors { left: parent.left; right: rail.left; bottom: parent.bottom
                   leftMargin: Tokens.space6; rightMargin: Tokens.space3
                   bottomMargin: Tokens.gestureH + Tokens.space2 }
-        apps: home.favorites
-        // Favourites fade behind an open peek.
-        opacity: rail.peeking ? 0.3 : 1
-        Behavior on opacity { NumberAnimation { duration: 120 } }
-        onOpen: (appId) => home.open(appId)
-    }
+        height: Math.max(favorites.implicitHeight, peekList.implicitHeight)
 
-    AppRail {
-        id: rail
-        anchors { right: parent.right; bottom: parent.bottom
-                  bottomMargin: Tokens.gestureH + Tokens.space2 }
-        height: Math.min(parent.height * 0.52, implicitHeight)
-        letters: home.letters
-        onOpen: (appId) => home.open(appId)
-    }
-
-    // The peek panel: that letter's apps beside the thumb, rofi-style.
-    Rectangle {
-        id: peek
-        visible: rail.peeking
-        anchors { right: rail.left; rightMargin: Tokens.space2 }
-        y: Math.max(Tokens.statusbarH + Tokens.space2,
-                    Math.min(parent.height - height - Tokens.gestureH - Tokens.space2,
-                             rail.y + rail.height / 2 - height / 2))
-        width: Math.min(260, parent.width - Tokens.space6 * 2)
-        height: Math.min(peekColumn.implicitHeight + Tokens.space3 * 2, parent.height * 0.5)
-        radius: Tokens.radiusLg
-        color: Tokens.c.panel
-        border { color: Tokens.c.border; width: 1 }
+        Favorites {
+            id: favorites
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            apps: home.favorites
+            // Favourites slide down and out of the way as the letter arrives.
+            opacity: 1 - home.peek
+            y: parent.height - implicitHeight + home.peek * Tokens.space6
+            visible: opacity > 0.01
+            onOpen: (appId) => home.open(appId)
+        }
 
         Column {
-            id: peekColumn
-            anchors { fill: parent; margins: Tokens.space3 }
+            id: peekList
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             spacing: 2
+            opacity: home.peek
+            visible: opacity > 0.01
+            // and the letter's apps rise into their place
+            transform: Translate { y: (1 - home.peek) * Tokens.space6 }
+
+            // Which row sits at this y, for the rail's drag-to-open.
+            function rowAt(y) {
+                const top = header.height + spacing
+                if (y < top)
+                    return -1
+                return Math.floor((y - top) / (Tokens.rowH + spacing))
+            }
+
+            Row {
+                id: header
+                spacing: Tokens.space3
+                bottomPadding: Tokens.space2
+
+                Rectangle {
+                    width: 32; height: 32
+                    radius: Tokens.radiusSm
+                    color: Tokens.c.accent
+                    Text {
+                        anchors.centerIn: parent
+                        text: rail.letter
+                        color: Tokens.c.onAccent
+                        font { family: Tokens.fontFamily
+                               pixelSize: Tokens.type.label.size
+                               weight: Font.DemiBold }
+                    }
+                }
+                Text {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: rail.peekApps.length + (rail.peekApps.length === 1 ? " app" : " apps")
+                    color: Tokens.c.inkMuted
+                    font { family: Tokens.fontFamily; pixelSize: Tokens.type.tag.size }
+                }
+            }
 
             Repeater {
                 model: rail.peekApps
-                Rectangle {
-                    width: peekColumn.width
+                delegate: Rectangle {
+                    width: peekList.width
                     height: Tokens.rowH
                     radius: Tokens.radiusSm
-                    color: index === 0 ? Tokens.c.accent : "transparent"
+                    readonly property bool current: index === rail.activeIndex
+                    color: current ? Tokens.c.accent : "transparent"
 
                     Row {
                         anchors { left: parent.left; leftMargin: Tokens.space2
+                                  right: parent.right
                                   verticalCenter: parent.verticalCenter }
                         spacing: Tokens.space3
 
                         Item {
-                            width: 26; height: 26
+                            width: 32; height: 32
                             anchors.verticalCenter: parent.verticalCenter
 
                             Image {
                                 id: peekIcon
                                 anchors.fill: parent
                                 source: modelData.icon ? "image://icon/" + modelData.icon : ""
-                                sourceSize: Qt.size(52, 52)
+                                sourceSize: Qt.size(64, 64)
                                 smooth: true
                                 asynchronous: true
                                 cache: true
@@ -121,11 +161,11 @@ Item {
                                 anchors.fill: parent
                                 visible: !peekIcon.visible
                                 radius: Tokens.radiusSm
-                                color: index === 0 ? Tokens.c.onAccent : Tokens.c.tile
+                                color: current ? Tokens.c.onAccent : Tokens.c.tile
                                 Text {
                                     anchors.centerIn: parent
                                     text: modelData.name.charAt(0).toUpperCase()
-                                    color: index === 0 ? Tokens.c.accent : Tokens.c.ink
+                                    color: current ? Tokens.c.accent : Tokens.c.ink
                                     font { family: Tokens.fontFamily
                                            pixelSize: Tokens.type.tag.size
                                            weight: Font.DemiBold }
@@ -135,17 +175,20 @@ Item {
                         Text {
                             anchors.verticalCenter: parent.verticalCenter
                             text: modelData.name
-                            color: index === 0 ? Tokens.c.onAccent : Tokens.c.ink
+                            elide: Text.ElideRight
+                            color: current ? Tokens.c.onAccent : Tokens.c.ink
                             font { family: Tokens.fontFamily
                                    pixelSize: Tokens.type.app.size
                                    weight: Font.Medium }
                         }
                     }
 
+                    // For a lift-then-tap, rather than a drag.
                     MouseArea {
                         anchors.fill: parent
+                        enabled: rail.peeking && rail.activeIndex < 0
                         onClicked: {
-                            rail.peeking = false
+                            rail.closePeek()
                             home.open(modelData.id)
                         }
                     }
@@ -154,10 +197,20 @@ Item {
         }
     }
 
-    MouseArea {   // tap anywhere else closes the peek
+    AppRail {
+        id: rail
+        anchors { right: parent.right; bottom: parent.bottom
+                  bottomMargin: Tokens.gestureH + Tokens.space2 }
+        height: Math.min(parent.height * 0.52, implicitHeight)
+        letters: home.letters
+        peekList: peekList
+        onOpen: (appId) => home.open(appId)
+    }
+
+    MouseArea {   // tap anywhere else goes back to favourites
         anchors.fill: parent
-        enabled: rail.peeking
+        enabled: rail.peeking && rail.activeIndex < 0
         z: -1
-        onClicked: rail.peeking = false
+        onClicked: rail.closePeek()
     }
 }

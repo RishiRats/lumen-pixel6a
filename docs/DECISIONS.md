@@ -873,3 +873,23 @@ Two bugs sat behind the owner's "impossible to close" report, both ours:
 **Consequences.** A second open of a slow app is instant, because the window is still there. An app
 that is genuinely wedged cannot be killed from the UI yet; if that becomes a problem, it belongs in
 a long-press menu on the card, not in the close button.
+
+### 041 — No launcher; the rail is how apps are found (2026-10-17)
+
+**Decision.** The launcher panel is deleted. Home's A-Z rail is the only app list, worked the way
+Niagara Launcher's is: a thumb on the rail replaces the favourites, in the same column, with that
+letter's apps; sliding up and down changes letter; sliding left onto a row and letting go opens it;
+lifting leaves the list up to be tapped. The middle third of the gesture strip is now "home"
+(held is still recents).
+
+**Why.** The owner's verdict on the launcher was "honestly useless" -- a full-screen panel with
+fuzzy search is a desktop idea, and on a phone it needed the on-screen keyboard to be worth
+anything. The rail was already there and already knew every app. Making the two lists one surface
+means finding an app is one gesture that never leaves home, and it removes the shell's largest
+screen along with its search, tabs and keyboard dependency.
+
+**Consequences.** `Launcher.qml` is gone, and with it milestone 3's Files and Run tabs -- Files had
+no backing yet and Run was replaced by a Home button at the owner's request before being deleted
+with the rest. Search is gone too; if it is wanted later it belongs on the rail, not in a panel.
+The Niagara-style gesture is one `MouseArea` on the rail which keeps its grab and hit-tests the
+list through `mapFromItem`, so no second grab is needed while a finger is down.

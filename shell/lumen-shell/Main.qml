@@ -79,41 +79,6 @@ WaylandCompositor {
                 current: comp.currentApp
             }
 
-            // ---- launcher ------------------------------------------------
-            Item {
-                id: launcherLayer
-                anchors.fill: parent
-                visible: comp.launcherProgress > 0.001
-
-                Rectangle {   // home dims behind an open panel
-                    anchors.fill: parent
-                    color: Tokens.c.scrim
-                    opacity: comp.launcherProgress
-                    // Leave the gesture strip uncovered: it is how panels are
-                    // swiped away and how recents is reached.
-                    MouseArea {
-                        anchors { left: parent.left; right: parent.right; top: parent.top
-                                  bottom: parent.bottom; bottomMargin: Tokens.gestureH }
-                        onClicked: comp.setLauncher(false)
-                    }
-                }
-
-                Launcher {
-                    id: launcherPanel
-                    anchors.fill: parent
-                    layer.enabled: comp.launcherProgress > 0 && comp.launcherProgress < 1
-                    apps: comp.allApps
-                    files: comp.recentFiles
-                    transform: Translate {
-                        // Follows the finger up from the bottom, then settles.
-                        y: (1 - comp.launcherProgress) * launcherLayer.height * 0.9
-                    }
-                    onPick: (id) => { comp.setLauncher(false); comp.launch(id) }
-                    onCloseRequested: comp.setLauncher(false)
-                    onHome: { comp.currentApp = -1; comp.setLauncher(false) }
-                }
-            }
-
             // ---- recents -------------------------------------------------
             Item {
                 id: recentsLayer
@@ -256,8 +221,7 @@ WaylandCompositor {
                     y: Tokens.statusbarH
                     x: modelData.side === "left" ? 0 : parent.width - width
                     preventStealing: true
-                    enabled: comp.currentApp >= 0 && comp.launcherProgress < 0.01
-                             && comp.recentsProgress < 0.01
+                    enabled: comp.currentApp >= 0 && comp.recentsProgress < 0.01
                     property real startX: 0
                     onPressed: (m) => startX = m.x
                     onReleased: (m) => {
@@ -281,28 +245,30 @@ WaylandCompositor {
                 id: gestures
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 onSwipeHeld: (which) => {
-                    // Swipe up the middle and rest: recents, not the launcher.
-                    if (which === "launcher") {
-                        comp.launcherProgress = 0
+                    // Swipe up the middle and rest: recents.
+                    if (which === "launcher")
                         comp.setRecents(true)
-                    }
                 }
                 onSwipeStarted: (which) => {
                     comp.launcherDragging = true
                 }
                 onSwipeMoved: (which, progress) => {
-                    if (which === "launcher")
-                        comp.launcherProgress = progress
-                    else if (which === "controls")
+                    if (which === "controls")
                         comp.controlsProgress = progress
                     else if (which === "notifications")
                         comp.notifyProgress = progress
                 }
                 onSwipeFinished: (which, progress) => {
                     comp.launcherDragging = false
-                    if (which === "launcher")
-                        comp.setLauncher(progress > 0.25)
-                    else if (which === "controls")
+                    // The middle third is the way home: there is no launcher,
+                    // the rail is how apps are found (DECISIONS 041).
+                    if (which === "launcher") {
+                        if (progress > 0.25) {
+                            comp.currentApp = -1
+                            comp.setRecents(false)
+                            home.closePeek()
+                        }
+                    } else if (which === "controls")
                         comp.setControls(progress > 0.25)
                     else if (which === "notifications")
                         comp.setNotifications(progress > 0.25)
@@ -427,20 +393,9 @@ WaylandCompositor {
         }
     }
 
-    // ---- launcher state ---------------------------------------------------
-    property real launcherProgress: 0     // 0 closed, 1 open; follows the finger
+    // Kept only to damp the panel animations while a finger is on the strip.
     property bool launcherDragging: false
-    readonly property var allApps: appModel.all()
-    readonly property var recentFiles: []   // GtkRecentManager wiring comes with the Files tab
 
-    function setLauncher(open) {
-        launcherProgress = open ? 1 : 0
-        if (open) {
-            recentsProgress = 0
-            notifyProgress = 0
-            setControls(false)
-        }
-    }
 
     // ---- recents ----------------------------------------------------------
     property real recentsProgress: 0
@@ -462,7 +417,6 @@ WaylandCompositor {
         notifyProgress = open ? 1 : 0
         if (open) {
             nowMs = Date.now()
-            launcherProgress = 0
             recentsProgress = 0
             setControls(false)
         }
@@ -563,7 +517,6 @@ WaylandCompositor {
     function setControls(open) {
         controlsProgress = open ? 1 : 0
         if (open) {
-            launcherProgress = 0
             recentsProgress = 0
             notifyProgress = 0
         }
@@ -679,14 +632,6 @@ WaylandCompositor {
         }
     }
 
-    Behavior on launcherProgress {
-        enabled: !comp.launcherDragging
-        NumberAnimation {
-            duration: 140
-            // The handoff's settle: a small overshoot.
-            easing { type: Easing.Bezier; bezierCurve: [0.2, 0.9, 0.3, 1.15, 1, 1] }
-        }
-    }
 
     // ---- open apps --------------------------------------------------------
     ListModel { id: openAppsModel }
