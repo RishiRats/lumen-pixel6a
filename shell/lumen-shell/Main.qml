@@ -354,7 +354,17 @@ WaylandCompositor {
                 id: statusBar
                 anchors { left: parent.left; right: parent.right; top: parent.top }
                 clock: comp.clockText
-                network: sysStatus.wifi ? (sysStatus.networkName || "wifi") : ""
+                // Wi-Fi wins the slot when it is connected, since that is what
+                // carries traffic; otherwise show the cellular side. The bar is
+                // a narrow pill beside the hole-punch camera, so this is text
+                // rather than bars -- the design system has no signal glyph
+                // (Icons.qml), and inventing one is not allowed. DECISIONS 060.
+                network: sysStatus.wifi ? (sysStatus.networkName || "wifi")
+                         : !sysStatus.cellAvailable ? ""
+                         : sysStatus.cellStatus === "registered"
+                           ? ((sysStatus.cellOperator || "mobile")
+                              + (sysStatus.cellTech ? " " + sysStatus.cellTech.toUpperCase() : ""))
+                           : "No service"
                 battery: sysStatus.battery
                 charging: sysStatus.charging
                 micInUse: false
@@ -719,6 +729,34 @@ WaylandCompositor {
         closeWatch.start()
     }
 
+    // One card per app.
+    //
+    // A dialler opens a fresh xdg_toplevel for every call, and answers a close
+    // by keeping its window (DECISIONS 040 -- Calls must stay resident or the
+    // phone stops receiving calls). Appending each one meant Recents filled up
+    // with a dead card per call that could not be swiped away; the owner hit
+    // this after a few calls (DECISIONS 060).
+    //
+    // So when a window appears for an app that already has one, stop showing
+    // the older window. The process is untouched and the surface is left alive,
+    // exactly as closeApp does -- this only decides what Recents lists.
+    function dropOtherWindowsOf(keepUid, appId) {
+        if (!appId)
+            return
+        for (let i = openAppsModel.count - 1; i >= 0; i--) {
+            const e = openAppsModel.get(i)
+            if (!e || e.uid === keepUid || !e.surf || !e.surf.toplevel)
+                continue
+            if ((e.surf.toplevel.appId || "") !== appId)
+                continue
+            openAppsModel.remove(i)
+            if (comp.currentApp >= i)
+                comp.currentApp = Math.max(-1, comp.currentApp - 1)
+        }
+        if (comp.currentApp >= openAppsModel.count)
+            comp.currentApp = openAppsModel.count - 1
+    }
+
     function indexOfUid(uid) {
         for (let i = 0; i < openAppsModel.count; i++) {
             const entry = openAppsModel.get(i)
@@ -823,11 +861,17 @@ WaylandCompositor {
         onToplevelCreated: (toplevel, xdgSurface) => {
             roleFix.watch(xdgSurface)
             toplevel.sendMaximized(Qt.size(win.width, win.height - Tokens.statusbarH))
-            openAppsModel.append({ surf: xdgSurface, hidden: false,
-                                   uid: ++comp.uidCounter })
+            const myUid = ++comp.uidCounter
+            openAppsModel.append({ surf: xdgSurface, hidden: false, uid: myUid })
             comp.currentApp = openAppsModel.count - 1
             comp.noteWindow(toplevel.appId)
-            toplevel.appIdChanged.connect(function () { comp.noteWindow(toplevel.appId) })
+            // GTK sets app_id a moment after the toplevel exists, so dedupe both
+            // now (for clients that set it up front) and when it arrives.
+            comp.dropOtherWindowsOf(myUid, toplevel.appId)
+            toplevel.appIdChanged.connect(function () {
+                comp.noteWindow(toplevel.appId)
+                comp.dropOtherWindowsOf(myUid, toplevel.appId)
+            })
             comp.defaultSeat.keyboardFocus = xdgSurface.surface
         }
         onPopupCreated: (popup, xdgSurface) => {

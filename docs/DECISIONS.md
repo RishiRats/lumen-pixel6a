@@ -1758,3 +1758,49 @@ instead of shm (DECISIONS 030).
 `nv_protected.bin` md5s were verified identical to the originals afterwards. The real partition
 stays read-only during CP boot, and that is sufficient. Backups from before any of this:
 `~/lumen-backups/pre-modem-20261017/`.
+
+### 060 — Telephony is no longer one-shot, Recents keeps one card per app, and the shell shows cellular (2026-10-17)
+
+Three fixes for what the owner hit while using the phone as a phone.
+
+**1. The bring-up is idempotent, which is the real fix for "one-shot" telephony.** DECISIONS 059's
+worst bug was that re-running the modem bring-up re-booted a live CP, after which ofono failed with
+"Querying PIN authentication state failed", the SIM read only as far as its ICCID, and the dialler
+greyed out — recoverable only by physically re-seating the SIM. `scripts/lumen-modem-up.sh` now
+skips `cbd` when `modem_state` is already `ONLINE` ("CP already ONLINE, leaving it alone") and skips
+restarting ofono when `/ril_0` already answers. Verified: running it against a working stack prints
+both messages and disturbs nothing. It also now starts **rfsd before** booting the CP, because the
+CP fetches NV and calibration from the AP during its own init, and sets `TechnologyPreference` to
+`any` so registration can fall back off LTE.
+
+That does not make the stack survive a *deliberate* CP reboot — nothing here fixes the underlying
+SIM-init failure — but it removes the way the owner actually triggered it, which was simply running
+the bring-up twice.
+
+**2. One card per app in Recents.** A dialler opens a fresh `xdg_toplevel` for every call and
+answers a close by keeping its window (DECISIONS 040 — Calls must stay resident or the phone stops
+receiving calls), so appending each one left a dead card per call that could not be swiped away.
+`Main.qml` now calls `dropOtherWindowsOf(uid, appId)` when a window appears and again when GTK sets
+`app_id` a moment later: an app's older window stops being listed. The process and the surface are
+left alone, exactly as `closeApp` does — this only decides what Recents shows. Untested against
+real calls; the SIM is out of the phone.
+
+**3. The shell shows cellular state.** `controls.h` gained `cellAvailable`, `cellStatus`,
+`cellOperator`, `cellTech`, `cellStrength`, `mobileData` and `mobileDataAvailable`, probed in
+`refresh()` (not `probe()`, because ofono only exists once the radios are started) by reading
+`NetworkRegistration.GetProperties` and `ConnectionManager.GetProperties` through `gdbus` and
+picking the fields out of the GVariant. The status bar shows the operator and bearer — "48 LTE" —
+when Wi-Fi is not the active network, or "No service" when a modem is present but unregistered. The
+control panel gained a **Mobile data** tile wired to `ConnectionManager.Powered`, reading "No modem"
+when ofono is absent. It deliberately does not pretend to carry data: activating a context still
+returns `NotImplemented` (059), so the tile reports the radio's data side and nothing more.
+
+**The signal glyph is ours.** The design system ships 23 icons and none means "cellular"; borrowing
+`wifi` would have been a lie. Rather than hand-editing the generated `Icons.qml`, `gen-icons.py`
+gained a `LUMEN_EXTRA` map — four ascending bars, 24-unit grid, 2px round strokes, no fill — so
+regenerating from the bundle keeps it and it stays obvious which shapes are ours. The owner approved
+drawing one. Keep that list short: a sprawl of hand-drawn icons defeats the point of a brand book.
+
+**Still open after this:** mobile data (`NotImplemented`), the SIM-init failure after a CP reboot,
+sensors/rotation (052), and the Recents and cellular UI work both want a SIM in the phone to
+confirm.

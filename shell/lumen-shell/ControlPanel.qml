@@ -174,9 +174,29 @@ Item {
 
                 ControlTile {
                     Layout.fillWidth: true
+                    // "signal" is ours, not the design system's: it ships no
+                    // cellular glyph, and borrowing "wifi" would be a lie. Drawn
+                    // to the same rules in gen-icons.py's LUMEN_EXTRA.
+                    glyph: "signal"
+                    title: "Mobile data"
+                    // ofono only exists once the radios are started, so "No
+                    // modem" is the honest state rather than a dead "Off".
+                    // Activating a context still returns NotImplemented
+                    // (DECISIONS 059), so this reports the radio's data side.
+                    subtitle: !controls.mobileDataAvailable ? "No modem"
+                              : (controls.mobileData
+                                 ? (controls.cellTech ? controls.cellTech.toUpperCase() : "On")
+                                 : "Off")
+                    on: controls.mobileData
+                    enabled: controls.mobileDataAvailable && !controls.airplane
+                    hasDetail: false
+                    onToggled: controls.setMobileData(!controls.mobileData)
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
                     glyph: "bluetooth"
                     title: "Bluetooth"
-                    // No adapter: the kernel needs CONFIG_BT_HCIVHCI.
                     subtitle: controls.bluetoothAvailable
                               ? (controls.bluetooth ? "On" : "Off") : "No adapter"
                     on: controls.bluetooth

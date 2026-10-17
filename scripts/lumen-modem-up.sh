@@ -50,10 +50,33 @@ done
 # 2. keep the NV safe from the modem stack
 mount -o remount,ro /mnt/vendor/efs 2>/dev/null || echo "note: could not remount efs ro"
 
-# 3. boot the CP. Not -d: with -d cbd forks and the exit status tells us nothing.
-echo "booting the CP..."
-/vendor/bin/cbd -t s5100sit -P by-name/modem -bs -me \
-	-B umts_boot0 -D umts_dm0 || die "cbd failed (see logcat -s cbd)"
+# 3. serve the modem's remote-filesystem requests BEFORE booting the CP. The CP
+#    fetches NV and calibration from the AP during its own init, and without
+#    rfsd holding the channel the kernel just logs
+#    "umts_rfs0 ... rx_demux fail (err -19)" while the modem talks to nobody.
+if ! pgrep -x rfsd >/dev/null; then
+	systemctl reset-failed lumen-rfsd.service 2>/dev/null || true
+	systemd-run --unit=lumen-rfsd /vendor/bin/rfsd >/dev/null 2>&1 || true
+	for _ in $(seq 1 10); do pgrep -x rfsd >/dev/null && break; sleep 1; done
+fi
+pgrep -x rfsd >/dev/null && echo "rfsd running" || echo "WARNING: rfsd did not start"
+
+# 4. boot the CP -- but ONLY if it is not already up.
+#
+# Re-running cbd on a live modem is actively harmful (DECISIONS 059): the CP
+# reboots, ofono then fails with "Querying PIN authentication state failed", the
+# SIM reads only as far as its ICCID, and the dialler greys out. The only
+# recovery found was physically re-seating the SIM. So this whole script is
+# idempotent: run it as often as you like, it will not disturb a working stack.
+state=$(cat /sys/devices/platform/cpif/modem_state 2>/dev/null || echo UNKNOWN)
+if [[ "$state" == ONLINE ]]; then
+	echo "CP already ONLINE, leaving it alone"
+else
+	echo "booting the CP..."
+	# Not -d: with -d cbd forks and the exit status tells us nothing.
+	/vendor/bin/cbd -t s5100sit -P by-name/modem -bs -me \
+		-B umts_boot0 -D umts_dm0 || die "cbd failed (see logcat -s cbd)"
+fi
 
 for _ in $(seq 1 20); do
 	[[ "$(cat /sys/devices/platform/cpif/modem_state)" == ONLINE ]] && break
@@ -63,13 +86,9 @@ state=$(cat /sys/devices/platform/cpif/modem_state)
 echo "modem_state: $state"
 [[ "$state" == ONLINE ]] || die "CP did not come online"
 
-# 4. serve the modem's remote-filesystem requests. Without this the kernel logs
-#    "umts_rfs0 ... rx_demux fail (err -19)" because nothing holds the channel.
-if ! pgrep -x rfsd >/dev/null; then
-	setsid /vendor/bin/rfsd >/var/log/lumen-rfsd.log 2>&1 &
-	sleep 3
-fi
-pgrep -x rfsd >/dev/null && echo "rfsd running" || echo "WARNING: rfsd did not start"
+# 4. ofono must not be left pointing at a modem we are about to disturb.
+#    (No-op when the CP was already up and we skipped the boot.)
+
 
 # 5. the RIL. It needs /linkerconfig/ld.config.txt to exist or it dies five
 #    seconds in, unable to find libicuuc.so from the i18n apex (DECISIONS 057).
@@ -101,7 +120,14 @@ fi
 pgrep -x rild_exynos >/dev/null && echo "rild running" || echo "WARNING: rild did not start"
 
 # 6. ofono, with the AIDL-capable plugin from /opt/lumen-radio (DECISIONS 058).
-systemctl restart ofono
+# Idempotent here too: restarting ofono on a working stack loses the SIM state
+# it took a re-seat to get (DECISIONS 059).
+if gdbus call --system -d org.ofono -o /ril_0 \
+	-m org.ofono.Modem.GetProperties >/dev/null 2>&1; then
+	echo "ofono already has /ril_0, not restarting it"
+else
+	systemctl restart ofono
+fi
 # Wait for the modem object itself, not just for org.ofono to answer: the name
 # appears several seconds before /ril_0 does.
 for _ in $(seq 1 30); do
@@ -114,9 +140,13 @@ if gdbus call --system -d org.ofono -o /ril_0 -m org.ofono.Modem.GetProperties >
 	echo "ofono has the modem:"
 	gdbus call --system -d org.ofono -o /ril_0 -m org.ofono.Modem.GetProperties \
 		| tr ',' '\n' | grep -E "Online|Powered|Revision" | sed 's/^/  /'
-	# Powering the radio on is what lets it register once a SIM is in.
+	# Powering the radio on is what lets it register once a SIM is in. Harmless
+	# to repeat, unlike everything above.
 	gdbus call --system -d org.ofono -o /ril_0 -m org.ofono.Modem.SetProperty \
 		Online "<true>" >/dev/null 2>&1 || true
+	# Registration needs more than LTE on some networks; 'any' lets it fall back.
+	gdbus call --system -d org.ofono -o /ril_0 -m org.ofono.RadioSettings.SetProperty \
+		TechnologyPreference "<'any'>" >/dev/null 2>&1 || true
 	echo "  SIM: $(gdbus call --system -d org.ofono -o /ril_0 \
 		-m org.ofono.SimManager.GetProperties 2>/dev/null | head -c 200)"
 else

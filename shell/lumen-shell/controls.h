@@ -48,6 +48,17 @@ class Controls : public QObject
     Q_PROPERTY(bool rotateLocked MEMBER m_rotateLocked NOTIFY changed)
     Q_PROPERTY(bool rotateAvailable MEMBER m_rotateAvailable NOTIFY changed)
 
+    // Cellular. ofono only exists once the radios are started (the modem lives
+    // behind the Android container), so like volume these are probed in
+    // refresh() rather than once in probe(). DECISIONS 060.
+    Q_PROPERTY(bool cellAvailable MEMBER m_cellAvailable NOTIFY changed)
+    Q_PROPERTY(QString cellStatus MEMBER m_cellStatus NOTIFY changed)
+    Q_PROPERTY(QString cellOperator MEMBER m_cellOperator NOTIFY changed)
+    Q_PROPERTY(QString cellTech MEMBER m_cellTech NOTIFY changed)
+    Q_PROPERTY(int cellStrength MEMBER m_cellStrength NOTIFY changed)
+    Q_PROPERTY(bool mobileData MEMBER m_mobileData NOTIFY changed)
+    Q_PROPERTY(bool mobileDataAvailable MEMBER m_mobileDataAvailable NOTIFY changed)
+
     Q_PROPERTY(int volume MEMBER m_volume NOTIFY changed)
     Q_PROPERTY(bool volumeAvailable MEMBER m_volumeAvailable NOTIFY changed)
 
@@ -104,6 +115,27 @@ public:
         // phone has, including ones NetworkManager does not manage.
         run("rfkill", {on ? "block" : "unblock", "all"});
         m_airplane = on;
+        emit changed();
+        recheck();
+    }
+
+    // ofono's ConnectionManager.Powered is the mobile-data switch; a context
+    // activates underneath it. Activating a context still returns
+    // NotImplemented on this device (DECISIONS 059), so this turns the radio's
+    // data side on and off and the tile reports what ofono reports -- it does
+    // not pretend to have carried data.
+    Q_INVOKABLE void setMobileData(bool on)
+    {
+        if (!m_mobileDataAvailable)
+            return;
+        run(QStringLiteral("gdbus"),
+            {QStringLiteral("call"), QStringLiteral("--system"),
+             QStringLiteral("-d"), QStringLiteral("org.ofono"),
+             QStringLiteral("-o"), QStringLiteral("/ril_0"),
+             QStringLiteral("-m"), QStringLiteral("org.ofono.ConnectionManager.SetProperty"),
+             QStringLiteral("Powered"),
+             on ? QStringLiteral("<true>") : QStringLiteral("<false>")});
+        m_mobileData = on;
         emit changed();
         recheck();
     }
@@ -235,6 +267,40 @@ private:
         m_bluetoothAvailable = !QDir(QStringLiteral("/sys/class/bluetooth"))
                                     .entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty();
 
+        // Cellular: operator, registration and signal, plus whether the data
+        // side is powered. gdbus prints a GVariant, so pick the fields out of it
+        // rather than pulling in a D-Bus proxy for four strings.
+        capture(QStringLiteral("gdbus"),
+                {QStringLiteral("call"), QStringLiteral("--system"),
+                 QStringLiteral("-d"), QStringLiteral("org.ofono"),
+                 QStringLiteral("-o"), QStringLiteral("/ril_0"),
+                 QStringLiteral("-m"), QStringLiteral("org.ofono.NetworkRegistration.GetProperties")},
+                [this](const QString &out) {
+            m_cellAvailable = out.startsWith(QLatin1Char('('));
+            if (!m_cellAvailable) {
+                m_cellStatus.clear();
+                m_cellOperator.clear();
+                m_cellTech.clear();
+                m_cellStrength = 0;
+                return;
+            }
+            m_cellStatus = variantString(out, QStringLiteral("Status"));
+            m_cellOperator = variantString(out, QStringLiteral("Name"));
+            m_cellTech = variantString(out, QStringLiteral("Technology"));
+            m_cellStrength = variantByte(out, QStringLiteral("Strength"));
+        });
+
+        capture(QStringLiteral("gdbus"),
+                {QStringLiteral("call"), QStringLiteral("--system"),
+                 QStringLiteral("-d"), QStringLiteral("org.ofono"),
+                 QStringLiteral("-o"), QStringLiteral("/ril_0"),
+                 QStringLiteral("-m"), QStringLiteral("org.ofono.ConnectionManager.GetProperties")},
+                [this](const QString &out) {
+            m_mobileDataAvailable = out.startsWith(QLatin1Char('('));
+            if (m_mobileDataAvailable)
+                m_mobileData = out.contains(QStringLiteral("'Powered': <true>"));
+        });
+
         // Volume. Deliberately NOT gated on a probe() flag like the others:
         // PulseAudio can appear or die long after the shell started, and whether
         // a server answers at all is exactly what decides availability. It now
@@ -282,6 +348,33 @@ private:
         emit changed();
     }
 
+    // gdbus prints e.g.  ({'Status': <'registered'>, 'Strength': <byte 0x09>},)
+    static QString variantString(const QString &out, const QString &key)
+    {
+        const QString needle = QStringLiteral("'%1': <'").arg(key);
+        const int at = out.indexOf(needle);
+        if (at < 0)
+            return QString();
+        const int from = at + needle.size();
+        const int end = out.indexOf(QLatin1Char('\''), from);
+        return end < 0 ? QString() : out.mid(from, end - from);
+    }
+
+    static int variantByte(const QString &out, const QString &key)
+    {
+        const QString needle = QStringLiteral("'%1': <byte ").arg(key);
+        const int at = out.indexOf(needle);
+        if (at < 0)
+            return 0;
+        const int from = at + needle.size();
+        const int end = out.indexOf(QLatin1Char('>'), from);
+        if (end < 0)
+            return 0;
+        bool ok = false;
+        const int v = out.mid(from, end - from).trimmed().toInt(&ok, 0);
+        return ok ? v : 0;
+    }
+
     static void run(const QString &program, const QStringList &args)
     {
         QProcess::startDetached(program, args);
@@ -322,6 +415,13 @@ private:
     bool    m_nightLightAvailable = false;
     bool    m_rotateLocked = true;
     bool    m_rotateAvailable = false;
+    bool    m_cellAvailable = false;
+    QString m_cellStatus;
+    QString m_cellOperator;
+    QString m_cellTech;
+    int     m_cellStrength = 0;
+    bool    m_mobileData = false;
+    bool    m_mobileDataAvailable = false;
     int     m_volume = 0;
     bool    m_volumeAvailable = false;
 };
