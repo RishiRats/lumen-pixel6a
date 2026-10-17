@@ -131,6 +131,21 @@ Item {
             }
             Timer { id: disarm; interval: 4000; onTriggered: confirmPower.armed = false }
 
+            QtObject {
+                id: confirmModem
+                property bool armed: false
+                function press() {
+                    if (armed) {
+                        armed = false
+                        controls.restartModem()
+                    } else {
+                        armed = true
+                        disarmModem.restart()
+                    }
+                }
+            }
+            Timer { id: disarmModem; interval: 4000; onTriggered: confirmModem.armed = false }
+
             // ---- sliders -------------------------------------------------
             ControlSlider {
                 Layout.fillWidth: true
@@ -151,6 +166,44 @@ Item {
                 onMoved: (v) => powerManager.setBrightness(
                     powerManager.brightnessMin
                     + v / 100 * (powerManager.brightnessMax - powerManager.brightnessMin))
+            }
+
+            // ---- theme ---------------------------------------------------
+            // Night / Rose / Day. The three are the same components with
+            // different token values ("the rice is the tokens"), so switching
+            // is one property and every panel, card and pill follows.
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Tokens.space2
+
+                Repeater {
+                    model: Tokens.themeIds
+
+                    Rectangle {
+                        required property string modelData
+                        readonly property bool current: Tokens.theme === modelData
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        radius: Tokens.radiusPill
+                        color: current ? Tokens.c.accent
+                             : themePress.pressed ? Tokens.c.tilePress : Tokens.c.tile
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: Tokens.themeNames[parent.modelData]
+                            color: parent.current ? Tokens.c.onAccent : Tokens.c.ink
+                            font { family: Tokens.fontFamily
+                                   pixelSize: Tokens.type.label.size
+                                   weight: parent.current ? Font.DemiBold : Font.Medium }
+                        }
+
+                        MouseArea {
+                            id: themePress
+                            anchors.fill: parent
+                            onClicked: appearance.setTheme(parent.modelData)
+                        }
+                    }
+                }
             }
 
             // ---- toggles -------------------------------------------------
@@ -255,6 +308,26 @@ Item {
                     on: controls.airplane
                     enabled: controls.airplaneAvailable
                     onToggled: controls.setAirplane(!controls.airplane)
+                }
+
+                ControlTile {
+                    Layout.fillWidth: true
+                    // ofono crashes and comes back without the SIM, which
+                    // leaves the phone with no network and nothing on screen
+                    // to do about it (DECISIONS 061). This runs the recovery:
+                    // the RIL, then ofono, never the CP. It asks twice, like
+                    // power off, because it costs a minute of no telephony.
+                    glyph: "signal"
+                    title: "Modem"
+                    subtitle: controls.modemRestarting ? "Restarting..."
+                              : confirmModem.armed ? "Tap again to restart"
+                              : controls.cellAvailable
+                                ? (controls.cellStatus === "registered"
+                                   ? "Registered" : "No service")
+                                : "Not answering"
+                    on: confirmModem.armed
+                    enabled: !controls.modemRestarting
+                    onToggled: confirmModem.press()
                 }
 
                 ControlTile {

@@ -24,10 +24,11 @@ Item {
     Rectangle { anchors.fill: parent; color: Tokens.c.base }
 
     Image {
+        id: picture
         anchors.fill: parent
         source: wall.source
         fillMode: Image.PreserveAspectCrop
-        visible: wall.source != ""
+        visible: status === Image.Ready
         asynchronous: true
     }
 
@@ -36,7 +37,10 @@ Item {
         width: wall.frameW
         height: wall.frameH
         scale: wall.cover
-        visible: wall.source == ""
+        // The landscape stays up until a picture has actually decoded, so a
+        // format Qt cannot read -- GNOME ships .jxl and .svg wallpapers --
+        // leaves the phone looking like Lumen rather than looking broken.
+        visible: !picture.visible
 
         Rectangle {   // sky
             anchors.fill: parent

@@ -19,6 +19,7 @@
 #include <QProcess>
 #include <QTimer>
 #include <QFile>
+#include <QList>
 #include <QDir>
 #include <QDBusInterface>
 #include <QDBusConnection>
@@ -58,6 +59,7 @@ class Controls : public QObject
     Q_PROPERTY(int cellStrength MEMBER m_cellStrength NOTIFY changed)
     Q_PROPERTY(bool mobileData MEMBER m_mobileData NOTIFY changed)
     Q_PROPERTY(bool mobileDataAvailable MEMBER m_mobileDataAvailable NOTIFY changed)
+    Q_PROPERTY(bool modemRestarting MEMBER m_modemRestarting NOTIFY changed)
 
     // Wi-Fi hotspot, via NetworkManager's shared-AP mode. It shares whatever
     // the default route is, so it is only useful for internet once mobile data
@@ -74,6 +76,11 @@ public:
     explicit Controls(QObject *parent = nullptr) : QObject(parent)
     {
         m_poll.setInterval(5000);
+        // The status bar reads the cellular properties whether the panel is
+        // open or not, so they keep their own cadence.
+        m_cellPoll.setInterval(8000);
+        connect(&m_cellPoll, &QTimer::timeout, this, &Controls::refreshCellular);
+        m_cellPoll.start();
         // A slow trickle while the panel is closed, so opening it shows real
         // state immediately instead of catching up afterwards.
         m_idlePoll.setInterval(30000);
@@ -196,6 +203,48 @@ public:
         login.call(QStringLiteral("Reboot"), true);
     }
 
+    // Put the radio side back after ofono has crashed and come up without
+    // the SIM -- the failure the owner hits as "no modem" with the SIM in.
+    // The script takes the better part of a minute, never touches the CP, and
+    // is the same recovery that was run by hand (scripts/lumen-modem-restart.sh,
+    // DECISIONS 061). m_modemRestarting is what the tile reads to say so.
+    Q_INVOKABLE void restartModem()
+    {
+        if (m_modemRestarting)
+            return;
+        m_modemRestarting = true;
+        emit changed();
+        auto *p = new QProcess(this);
+        connect(p, &QProcess::finished, this, [this, p](int, QProcess::ExitStatus) {
+            m_modemRestarting = false;
+            p->deleteLater();
+            refreshCellular();
+            emit changed();
+        });
+        connect(p, &QProcess::errorOccurred, this, [this, p](QProcess::ProcessError) {
+            m_modemRestarting = false;
+            p->deleteLater();
+            emit changed();
+        });
+        p->start(QStringLiteral("/usr/local/sbin/lumen-modem-restart"), {});
+    }
+
+    // Restart the shell alone, leaving the rest of the system -- the Android
+    // container, the modem, pulseaudio -- running. Faster than a reboot and it
+    // is how a wedged compositor gets fixed without SSH. Asking systemd
+    // directly rather than running systemctl: the request is a queued job the
+    // moment the call returns, so it completes even though the restart kills
+    // the process that asked for it.
+    Q_INVOKABLE void restartShell()
+    {
+        QDBusInterface systemd(QStringLiteral("org.freedesktop.systemd1"),
+                               QStringLiteral("/org/freedesktop/systemd1"),
+                               QStringLiteral("org.freedesktop.systemd1.Manager"),
+                               QDBusConnection::systemBus());
+        systemd.call(QStringLiteral("RestartUnit"),
+                     QStringLiteral("lumen-shell.service"), QStringLiteral("replace"));
+    }
+
     Q_INVOKABLE void powerOff()
     {
         QDBusInterface login(QStringLiteral("org.freedesktop.login1"),
@@ -238,6 +287,58 @@ private:
         m_volumeAvailable = false;       // set by refresh() once a server answers
     }
 
+    // Operator, registration and signal: one gdbus call, so it runs on its own
+    // short timer as well as inside refresh(). The status bar shows this all
+    // the time, and a signal bar that is half a minute behind is worse than
+    // none; the rest of the panel's state can wait for the panel to open.
+    // gdbus prints a GVariant, so pick the fields out of it rather than pulling
+    // in a D-Bus proxy for four strings.
+    void probeCellular()
+    {
+        capture(QStringLiteral("gdbus"),
+                {QStringLiteral("call"), QStringLiteral("--system"),
+                 QStringLiteral("-d"), QStringLiteral("org.ofono"),
+                 QStringLiteral("-o"), QStringLiteral("/ril_0"),
+                 QStringLiteral("-m"), QStringLiteral("org.ofono.NetworkRegistration.GetProperties")},
+                [this](const QString &out) {
+            if (!out.startsWith(QLatin1Char('('))) {
+                // One unanswered call is not "no modem": gdbus returns nothing
+                // while ofono is busy -- setting up a call, re-reading the SIM
+                // -- and blanking the status bar every time it happens is what
+                // made the cellular slot flicker out. Keep the last reading
+                // and give it three tries before admitting the modem is gone.
+                if (++m_cellMisses < 3)
+                    return;
+                m_cellAvailable = false;
+                m_cellStatus.clear();
+                m_cellOperator.clear();
+                m_cellTech.clear();
+                m_cellStrength = 0;
+                m_cellSamples.clear();
+                return;
+            }
+            m_cellMisses = 0;
+            m_cellAvailable = true;
+            m_cellStatus = variantString(out, QStringLiteral("Status"));
+            m_cellOperator = variantString(out, QStringLiteral("Name"));
+            m_cellTech = variantString(out, QStringLiteral("Technology"));
+            // ofono's percentage jumps about on a phone lying still: 25, 25,
+            // 9, 1 in four samples while registered and usable. Whatever the
+            // binder plugin's dBm-to-percent mapping is doing, a bar that
+            // flickers between 1% and 57% reads as broken, so show the mean of
+            // the last few readings -- the hysteresis every phone applies.
+            m_cellSamples.append(variantByte(out, QStringLiteral("Strength")));
+            while (m_cellSamples.size() > 3)
+                m_cellSamples.removeFirst();
+            int total = 0;
+            for (int sample : m_cellSamples)
+                total += sample;
+            m_cellStrength = total / m_cellSamples.size();
+        });
+    }
+
+    void refreshCellular() { probeCellular(); }   // capture() signals for us
+
     void recheck()   // state settles a moment after a toggle
     {
         QTimer::singleShot(700, this, &Controls::refresh);
@@ -253,7 +354,8 @@ private:
                     m_wifi = wifi.startsWith(QStringLiteral("enabled"));
             });
 
-            // The SSID of the active connection, if there is one.
+            // The SSID of the active connection, if there is one. The signal
+            // is SysStatus's job -- the status bar reads it from there.
             capture("nmcli", {"-t", "-f", "ACTIVE,SSID", "device", "wifi"},
                     [this](const QString &out) {
                 m_wifiName.clear();
@@ -321,28 +423,7 @@ private:
             });
         }
 
-        // Cellular: operator, registration and signal, plus whether the data
-        // side is powered. gdbus prints a GVariant, so pick the fields out of it
-        // rather than pulling in a D-Bus proxy for four strings.
-        capture(QStringLiteral("gdbus"),
-                {QStringLiteral("call"), QStringLiteral("--system"),
-                 QStringLiteral("-d"), QStringLiteral("org.ofono"),
-                 QStringLiteral("-o"), QStringLiteral("/ril_0"),
-                 QStringLiteral("-m"), QStringLiteral("org.ofono.NetworkRegistration.GetProperties")},
-                [this](const QString &out) {
-            m_cellAvailable = out.startsWith(QLatin1Char('('));
-            if (!m_cellAvailable) {
-                m_cellStatus.clear();
-                m_cellOperator.clear();
-                m_cellTech.clear();
-                m_cellStrength = 0;
-                return;
-            }
-            m_cellStatus = variantString(out, QStringLiteral("Status"));
-            m_cellOperator = variantString(out, QStringLiteral("Name"));
-            m_cellTech = variantString(out, QStringLiteral("Technology"));
-            m_cellStrength = variantByte(out, QStringLiteral("Strength"));
-        });
+        probeCellular();
 
         capture(QStringLiteral("gdbus"),
                 {QStringLiteral("call"), QStringLiteral("--system"),
@@ -454,6 +535,7 @@ private:
     }
 
     QTimer m_poll;
+    QTimer m_cellPoll;
     QTimer m_idlePoll;
 
     bool    m_wifi = false;
@@ -477,6 +559,9 @@ private:
     QString m_cellOperator;
     QString m_cellTech;
     int     m_cellStrength = 0;
+    QList<int> m_cellSamples;
+    int     m_cellMisses = 0;
+    bool    m_modemRestarting = false;
     bool    m_mobileData = false;
     bool    m_mobileDataAvailable = false;
     int     m_volume = 0;

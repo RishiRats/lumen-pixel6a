@@ -8,6 +8,7 @@
 //
 //   cc -O2 -o tools-uinput-touch tools-uinput-touch.c
 //   ./tools-uinput-touch tap 540 1200
+//   ./tools-uinput-touch doubletap 540 900             # double tap to sleep/wake
 //   ./tools-uinput-touch swipe 540 1600 540 600 400     # x1 y1 x2 y2 ms
 //   ./tools-uinput-touch click 540 1200                 # a pointer click
 //   ./tools-uinput-touch key 59                         # a key by evdev code
@@ -172,7 +173,7 @@ static int keyboard_key(int code)
 int main(int argc, char **argv)
 {
     if (argc < 2) {
-        fprintf(stderr, "usage: %s tap X Y | swipe X1 Y1 X2 Y2 [ms] | click X Y | key CODE | keyhold CODE MS\n",
+        fprintf(stderr, "usage: %s tap X Y | doubletap X Y [gap ms] | swipe X1 Y1 X2 Y2 [ms] | click X Y | key CODE | keyhold CODE MS\n",
                 argv[0]);
         return 2;
     }
@@ -231,6 +232,21 @@ int main(int argc, char **argv)
         nap(60);
         up();
         printf("tapped %d,%d\n", x, y);
+    } else if (!strcmp(argv[1], "doubletap") && argc >= 4) {
+        /* Two taps on one device, close enough together to be a double tap.
+           Running `tap` twice cannot do it: each run makes a new uinput device
+           and waits for udev, which is well over a second, and the two taps
+           arrive from different devices. */
+        int x = atoi(argv[2]), y = atoi(argv[3]);
+        int gap = argc > 4 ? atoi(argv[4]) : 120;
+        for (int i = 0; i < 2; ++i) {
+            down(x, y);
+            nap(50);
+            up();
+            if (i == 0)
+                nap(gap);
+        }
+        printf("double tapped %d,%d\n", x, y);
     } else if ((!strcmp(argv[1], "swipe") || !strcmp(argv[1], "swipehold")) && argc >= 6) {
         int x1 = atoi(argv[2]), y1 = atoi(argv[3]);
         int x2 = atoi(argv[4]), y2 = atoi(argv[5]);

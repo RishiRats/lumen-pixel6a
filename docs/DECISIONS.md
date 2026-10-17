@@ -1824,3 +1824,78 @@ should become generated-and-shown when there is a Wi-Fi panel worth the name.
 
 Verified with the owner's SIM in: `registered`, `lte`, `48`, `Attached: true`, `Powered: true`, no
 QML errors. Signal strength swings between 0x01 and 0x19 indoors with the case off.
+
+### 061 — The bar that fits, a wallpaper that sticks, a theme you can pick, and double tap (2026-10-17)
+
+A day of daily-driving turned up five things, none of them deep: the status bar had outgrown its
+pill, the wallpaper never changed, the three themes had no UI at all, the screen could only be
+turned off with the power key, and cellular kept vanishing from the bar.
+
+**The bar: the battery moves to the clock.** The 6a's hole-punch camera splits the bar in two, and
+each pill gets half the screen minus the gutter. Cellular (glyph, operator, bearer, strength),
+Wi-Fi (glyph, strength) and battery (glyph, percent) do not fit in one of those halves — measured
+at about 250 units of content for 158 of room — and what fell off the right-hand edge was the
+battery. So the battery now sits beside the clock, which had the whole left pill to itself, and the
+right pill holds the two radios. The camera band was also narrower than we had allowed: the hole is
+about 4.7mm, 26 units, where `punchWidth` reserved 64; it is 44 now, which is still generous and
+gives each pill 12 more units. The operator name is the one part that elides, the way the SSID used
+to be. The SSID itself is gone from the bar — it is in the control panel's Wi-Fi tile, where there
+is room — and ofono's bearer is shown the way a phone says it: `lte` → **4G**, `nr` → 5G, `umts` →
+3G, `gsm`/`edge` → 2G.
+
+**Cellular was never actually displayed.** The bindings read `sysStatus.cellOperator` and friends,
+but those properties live on `Controls`, not `SysStatus` — so the whole expression was `undefined`
+and the slot silently rendered empty. It is bound to `controls` now. Two related fixes: the
+cellular probe got its own 8-second timer (`refreshCellular`), because the status bar shows it
+whether the panel is open or not and the panel's own poll is 30 seconds while closed; and a single
+unanswered `gdbus` call no longer blanks the slot — ofono goes quiet while it is busy, and three
+misses in a row are now required before the shell admits there is no modem. Signal strength is the
+mean of the last three readings: ofono reported 25, 25, 9 and 1 in four samples from a phone lying
+still on a desk, and a bar that flickers like that reads as broken.
+
+**The wallpaper: apps write a keyfile, and the shell was reading dconf.** Apps run with
+`GSETTINGS_BACKEND=keyfile` and their own `XDG_CONFIG_HOME` (launcher.h), so when Settings'
+Appearance panel sets `org.gnome.desktop.background picture-uri` it lands in a plain ini file, not
+in root's dconf — which is why `gsettings get` as root kept returning the stock Adwaita picture and
+the home screen never changed. Worse, that config directory was `/tmp/lumen-spike-config` and the
+keyfile was **truncated and rewritten at every shell start**, so a wallpaper chosen in Settings
+would not have survived a restart anyway. It is `/var/lib/lumen/app-config` now, seeded once and
+never rewritten, and the new `Appearance` service reads the background keys straight out of it.
+Settings is therefore the wallpaper picker and the shell needs no UI of its own. The dusk landscape
+stays up until a picture has actually decoded, so GNOME's `.jxl` and `.svg` wallpapers — which Qt
+cannot read — leave the phone looking like Lumen rather than looking broken.
+
+**Watching that file has to be polling.** A `QFileSystemWatcher` was the first attempt and never
+fired once: the shell constructs `Appearance` before the app session has created the directory, and
+a watch on a path that does not exist never attaches. Two stats every two seconds cost nothing.
+
+**Night / Rose / Day are now choosable, in two places.** `Appearance` owns the theme, persists it in
+`/var/lib/lumen/theme`, and still picks up a theme id written into `/tmp/lumen-theme` so the nested
+laptop session can flip through all three. The stored choice beats `LUMEN_THEME`, which the unit
+file always sets — otherwise the picker would forget itself at every restart. The three pills are in
+the control panel under the sliders, and again in the power menu under a "Look" heading, because
+that is where the owner went looking for them and a long press on power is quicker than opening a
+panel.
+
+**Double tap to sleep and to wake.** Blanking on this phone is the backlight and the DPU, not the
+touch controller: the panel keeps digitising and Qt keeps delivering events while the screen is
+"off". That meant every pocket touch was landing on whatever sat under the lock screen — so
+`PowerManager` now swallows all pointer events while the screen is off, and reads the one gesture
+that means wake: two taps in the same place within 400ms. Nothing in firmware needs enabling,
+because the touchscreen was never asleep. Double tapping an empty part of home does the reverse,
+through a `MouseArea` behind everything else so favourites and the rail see the tap first. Both are
+verified against `bl_power` with the new `lumen-touch doubletap`, which exists because running `tap`
+twice cannot produce a double tap — each run creates its own uinput device and waits over a second
+for udev.
+
+**Restart shell, and restart modem.** The power menu gained *Restart shell*: it asks systemd to
+restart the unit over D-Bus, so the job is queued before the restart kills the process that asked,
+and the container, the modem and audio all keep running. The control panel gained a **Modem** tile
+that asks twice, like power off, and then runs `scripts/lumen-modem-restart.sh`. That exists because
+`ofonod` crashes — a SEGV at 22:43 and an abort at 23:23 on 2026-10-17, both inside libgbinder's
+radio plugin while decoding an IRadioConfig indication — and the ofono systemd restarts afterwards
+often get only as far as the SIM's ICCID before logging "Querying PIN authentication state failed":
+no `NetworkRegistration`, no signal, no calls. The script puts the RIL back first and ofono on top
+of it, and deliberately never runs `cbd`, because rebooting a live CP is the one thing known to make
+this worse (059). On the crash of 2026-10-17 even that was not enough — the SIM needed re-seating —
+so the tile is a first thing to try, not a cure. **The crash itself is the bug worth chasing next.**

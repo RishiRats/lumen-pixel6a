@@ -16,22 +16,6 @@
 
 #include <csignal>
 
-// Reads /tmp/lumen-theme for the live theme switch (see Main.qml).
-class ThemeWatch : public QObject
-{
-    Q_OBJECT
-public:
-    using QObject::QObject;
-
-    Q_INVOKABLE QString read() const
-    {
-        QFile f(QStringLiteral("/tmp/lumen-theme"));
-        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
-            return {};
-        return QString::fromUtf8(f.readLine()).trimmed();
-    }
-};
-
 int main(int argc, char *argv[])
 {
     // eglfs defaults to the threaded render loop. On this device's software
@@ -73,7 +57,7 @@ int main(int argc, char *argv[])
     SurfaceRoleFix roleFix;
     InputMethodBridge imBridge;
     PointerFromTouch pointerFromTouch;
-    ThemeWatch themeWatch;
+    Appearance appearance;
     AppModel appModel;
     Launcher launcher;
     Controls controls;
@@ -89,15 +73,13 @@ int main(int argc, char *argv[])
     ctx->setContextProperty(QStringLiteral("roleFix"), &roleFix);
     ctx->setContextProperty(QStringLiteral("imBridge"), &imBridge);
     ctx->setContextProperty(QStringLiteral("pointerFromTouch"), &pointerFromTouch);
-    ctx->setContextProperty(QStringLiteral("themeWatch"), &themeWatch);
+    ctx->setContextProperty(QStringLiteral("appearance"), &appearance);
     ctx->setContextProperty(QStringLiteral("appModel"), &appModel);
     ctx->setContextProperty(QStringLiteral("launcher"), &launcher);
     ctx->setContextProperty(QStringLiteral("controls"), &controls);
     ctx->setContextProperty(QStringLiteral("auth"), &auth);
     ctx->setContextProperty(QStringLiteral("notifications"), &notifier);
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
-    ctx->setContextProperty(QStringLiteral("startTheme"),
-                            qEnvironmentVariable("LUMEN_THEME"));
     // The device is 1080x2400; the design is drawn at 400 logical px wide, so
     // the shell renders at 2.7 while clients keep an integer output scale.
     // Debug only: LUMEN_FPS_HIDE=wall,status,home drops layers so their
@@ -163,5 +145,3 @@ int main(int argc, char *argv[])
     engine.loadFromModule("LumenShell", "Main");
     return engine.rootObjects().isEmpty() ? 1 : app.exec();
 }
-
-#include "main.moc"

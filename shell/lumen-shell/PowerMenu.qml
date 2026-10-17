@@ -11,6 +11,7 @@ Item {
     signal dismissed()
     signal lockRequested()
     signal restartRequested()
+    signal restartShellRequested()
     signal powerOffRequested()
 
     visible: shade.opacity > 0.01
@@ -48,10 +49,62 @@ Item {
             spacing: Tokens.space2
 
             Text {
+                text: "Look"
+                color: Tokens.c.inkMuted
+                font { family: Tokens.fontFamily; pixelSize: Tokens.type.tag.size
+                       letterSpacing: 1 }
+                bottomPadding: Tokens.space1
+            }
+
+            // Night / Rose / Day. The same three live in the control panel;
+            // they are here as well because this is where the owner went
+            // looking for them, and a long press on power is quicker than
+            // opening a panel. All three are the same components with
+            // different token values ("the rice is the tokens"), so the whole
+            // shell follows the moment one is tapped.
+            Row {
+                id: themeRow
+                spacing: Tokens.space2
+                readonly property real pillW:
+                    (column.width - spacing * (Tokens.themeIds.length - 1))
+                    / Tokens.themeIds.length
+
+                Repeater {
+                    model: Tokens.themeIds
+
+                    Rectangle {
+                        required property string modelData
+                        readonly property bool current: Tokens.theme === modelData
+                        width: themeRow.pillW
+                        height: Tokens.rowH
+                        radius: Tokens.radiusSm
+                        color: current ? Tokens.c.accent
+                             : themePress.pressed ? Tokens.c.tilePress : Tokens.c.tile
+
+                        Text {
+                            anchors.centerIn: parent
+                            text: Tokens.themeNames[parent.modelData]
+                            color: parent.current ? Tokens.c.onAccent : Tokens.c.ink
+                            font { family: Tokens.fontFamily
+                                   pixelSize: Tokens.type.label.size
+                                   weight: parent.current ? Font.DemiBold : Font.Medium }
+                        }
+
+                        MouseArea {
+                            id: themePress
+                            anchors.fill: parent
+                            onClicked: appearance.setTheme(parent.modelData)
+                        }
+                    }
+                }
+            }
+
+            Text {
                 text: "Power"
                 color: Tokens.c.inkMuted
                 font { family: Tokens.fontFamily; pixelSize: Tokens.type.tag.size
                        letterSpacing: 1 }
+                topPadding: Tokens.space2
                 bottomPadding: Tokens.space1
             }
 
@@ -59,6 +112,10 @@ Item {
                 model: [
                     { key: "lock",    label: "Lock",     glyph: "lock",  danger: false },
                     { key: "restart", label: "Restart",  glyph: "rotate", danger: false },
+                    // The shell on its own: the container, the modem and audio
+                    // keep running, so this is the cheap way out of a wedged
+                    // compositor without reaching for SSH.
+                    { key: "shell",   label: "Restart shell", glyph: "settings", danger: false },
                     { key: "off",     label: "Power off", glyph: "power", danger: true }
                 ]
 
@@ -100,6 +157,7 @@ Item {
                             switch (modelData.key) {
                             case "lock":    menu.lockRequested(); break
                             case "restart": menu.restartRequested(); break
+                            case "shell":   menu.restartShellRequested(); break
                             case "off":     menu.powerOffRequested(); break
                             }
                         }

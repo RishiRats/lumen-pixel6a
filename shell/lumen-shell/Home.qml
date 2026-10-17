@@ -17,6 +17,7 @@ Item {
     property string conditions: ""
 
     signal open(string appId)
+    signal sleepRequested()
 
     function closePeek() { rail.closePeek() }
 
@@ -212,5 +213,15 @@ Item {
         enabled: rail.peeking && rail.activeIndex < 0
         z: -1
         onClicked: rail.closePeek()
+    }
+
+    MouseArea {   // double tap an empty part of home: screen off
+        anchors.fill: parent
+        // Behind everything, so a favourite row, the rail and the peek list
+        // all get the tap first and this only sees the bare wallpaper. While
+        // the rail is peeking the tap above means "go back to favourites".
+        z: -2
+        enabled: !rail.peeking
+        onDoubleClicked: home.sleepRequested()
     }
 }

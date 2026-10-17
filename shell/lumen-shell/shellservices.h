@@ -16,11 +16,15 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include "launcher.h"
 #include <QObject>
+#include <QProcess>
 #include <QStringList>
 #include <QGuiApplication>
 #include <QInputMethod>
 #include <QKeyEvent>
+#include <QMouseEvent>
 #include <QPointer>
 #include <QSet>
 #include <QQuickWindow>
@@ -571,6 +575,7 @@ public:
 
 signals:
     void screenOnChanged();
+    void wakeRequested();   // double tap while the screen is off
     void powerKeyPressed();
     void powerKeyHeld();
     void volumeKeyPressed(int delta);   // +1 up, -1 down
@@ -580,6 +585,36 @@ signals:
 protected:
     bool eventFilter(QObject *watched, QEvent *event) override
     {
+        // Blanking is the backlight and the DPU, not the touch controller: the
+        // panel keeps digitising and Qt keeps delivering while the screen is
+        // "off", so without this every pocket touch lands on whatever is under
+        // the lock screen. Swallow them, and read the one gesture that means
+        // wake: two taps in the same place in quick succession. There is no
+        // firmware double-tap-to-wake to enable -- doing it here costs nothing
+        // because the touchscreen was never asleep.
+        if (!m_screenOn && isPointerEvent(event)) {
+            if (event->type() == QEvent::MouseButtonPress || event->type() == QEvent::TouchBegin) {
+                // One finger tap only: Qt also synthesises a mouse press from
+                // each touch, and counting both would make every single tap a
+                // double one.
+                if (event->type() == QEvent::MouseButtonPress
+                    && static_cast<QMouseEvent *>(event)->source() != Qt::MouseEventNotSynthesized) {
+                    return true;
+                }
+                const QPointF at = firstPoint(event);
+                const qint64 now = QDateTime::currentMSecsSinceEpoch();
+                if (now - m_lastTapMs <= 400
+                    && (at - m_lastTapAt).manhattanLength() <= 60) {
+                    m_lastTapMs = 0;
+                    emit wakeRequested();
+                } else {
+                    m_lastTapMs = now;
+                    m_lastTapAt = at;
+                }
+            }
+            return true;
+        }
+
         switch (event->type()) {
         case QEvent::KeyPress:
         case QEvent::MouseButtonPress:
@@ -621,6 +656,31 @@ protected:
     }
 
 private:
+    static bool isPointerEvent(QEvent *event)
+    {
+        switch (event->type()) {
+        case QEvent::MouseButtonPress:
+        case QEvent::MouseButtonRelease:
+        case QEvent::MouseButtonDblClick:
+        case QEvent::MouseMove:
+        case QEvent::TouchBegin:
+        case QEvent::TouchUpdate:
+        case QEvent::TouchEnd:
+        case QEvent::TouchCancel:
+        case QEvent::Wheel:
+            return true;
+        default:
+            return false;
+        }
+    }
+
+    static QPointF firstPoint(QEvent *event)
+    {
+        auto *pointer = static_cast<QPointerEvent *>(event);
+        return pointer->pointCount() > 0 ? pointer->points().first().scenePosition()
+                                         : QPointF();
+    }
+
     static bool isPowerKey(int key)
     {
         return key == Qt::Key_PowerOff || key == Qt::Key_PowerDown || key == Qt::Key_Standby
@@ -640,6 +700,8 @@ private:
     int m_brightness = 4095;
     bool m_inhibited = false;
     bool m_screenOn = true;
+    qint64 m_lastTapMs = 0;
+    QPointF m_lastTapAt;
 };
 
 // Unlocking checks the account password through PAM, so the lock screen has no
@@ -865,4 +927,137 @@ private:
             return nullptr;
         return item->compositor()->defaultSeat();
     }
+};
+
+// Look: which of the three themes is in use, and the wallpaper picture.
+//
+// The theme lives in a file rather than GSettings because the shell has no
+// schema of its own yet (Main.qml's note about org.lumenos.shell), and a file
+// is also what the nested laptop session can poke while UI work is going on:
+// writing a theme id into /tmp/lumen-theme still switches the shell live.
+// LUMEN_THEME is only the default for a phone that has never been asked: the
+// shell's unit file sets it, so a stored choice has to win over it or the
+// picker would forget itself at every restart.
+//
+// The wallpaper is GNOME's own key, so Settings' Appearance panel is the
+// wallpaper picker and we need no UI for it. Apps run with
+// GSETTINGS_BACKEND=keyfile (launcher.h), so what Settings writes is a plain
+// ini file and not root's dconf -- reading it with `gsettings` would only ever
+// have returned the stock Adwaita picture, which is exactly what the first cut
+// did. Nothing tells us when it changes without a GLib main loop, so the file
+// is polled: a QFileSystemWatcher cannot be used here, because the shell
+// builds this object before the app session has created the file, and a watch
+// on a path that does not exist yet never attaches. Two stats every couple of
+// seconds cost nothing.
+class Appearance : public QObject
+{
+    Q_OBJECT
+    Q_PROPERTY(QString theme READ theme NOTIFY themeChanged)
+    Q_PROPERTY(QString wallpaper MEMBER m_wallpaper NOTIFY wallpaperChanged)
+    Q_PROPERTY(QString wallpaperDark MEMBER m_wallpaperDark NOTIFY wallpaperChanged)
+public:
+    explicit Appearance(QObject *parent = nullptr) : QObject(parent)
+    {
+        m_theme = readFile(statePath());
+        if (!isTheme(m_theme))
+            m_theme = qEnvironmentVariable("LUMEN_THEME");
+        if (!isTheme(m_theme))
+            m_theme = QStringLiteral("dark");
+
+        readWallpaper();
+
+        m_poll.setInterval(2000);
+        connect(&m_poll, &QTimer::timeout, this, [this] {
+            readWallpaper();
+            const QString live = readFile(QStringLiteral("/tmp/lumen-theme"));
+            if (isTheme(live))
+                setTheme(live);
+        });
+        m_poll.start();
+    }
+
+    QString theme() const { return m_theme; }
+
+    Q_INVOKABLE void setTheme(const QString &id)
+    {
+        if (!isTheme(id) || id == m_theme)
+            return;
+        m_theme = id;
+        QDir().mkpath(QFileInfo(statePath()).path());
+        writeFile(statePath(), id);
+        // Keep the live hook in step, or the next thing it fires would put the
+        // old theme back.
+        writeFile(QStringLiteral("/tmp/lumen-theme"), id);
+        emit themeChanged();
+    }
+
+signals:
+    void themeChanged();
+    void wallpaperChanged();
+
+private:
+    static bool isTheme(const QString &id)
+    {
+        return id == QStringLiteral("dark") || id == QStringLiteral("rose")
+                || id == QStringLiteral("light");
+    }
+
+    static QString statePath() { return QStringLiteral("/var/lib/lumen/theme"); }
+
+    static QString readFile(const QString &path)
+    {
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+            return {};
+        return QString::fromUtf8(f.readLine()).trimmed();
+    }
+
+    static void writeFile(const QString &path, const QString &value)
+    {
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly | QIODevice::Truncate | QIODevice::Text))
+            f.write(value.toUtf8() + '\n');
+    }
+
+    // One key out of the apps' GSettings keyfile. Values are GVariant text,
+    // so a string arrives quoted: picture-uri='file:///path'. Empty, or the
+    // literal '' GNOME uses for "no picture", both mean the dusk landscape.
+    static QString background(const QString &key)
+    {
+        QFile f(lumenKeyfile());
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text))
+            return {};
+        bool inGroup = false;
+        while (!f.atEnd()) {
+            const QString line = QString::fromUtf8(f.readLine()).trimmed();
+            if (line.startsWith(QLatin1Char('['))) {
+                inGroup = line == QStringLiteral("[org/gnome/desktop/background]");
+                continue;
+            }
+            if (!inGroup || !line.startsWith(key + QLatin1Char('=')))
+                continue;
+            QString value = line.section(QLatin1Char('='), 1).trimmed();
+            if (value.size() >= 2 && value.startsWith(QLatin1Char('\''))
+                && value.endsWith(QLatin1Char('\'')))
+                value = value.mid(1, value.size() - 2);
+            return value;
+        }
+        return {};
+    }
+
+    void readWallpaper()
+    {
+        const QString light = background(QStringLiteral("picture-uri"));
+        const QString dark = background(QStringLiteral("picture-uri-dark"));
+        if (light == m_wallpaper && dark == m_wallpaperDark)
+            return;
+        m_wallpaper = light;
+        m_wallpaperDark = dark;
+        emit wallpaperChanged();
+    }
+
+    QTimer m_poll;
+    QString m_theme;
+    QString m_wallpaper;
+    QString m_wallpaperDark;
 };

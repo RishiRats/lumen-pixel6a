@@ -1,6 +1,8 @@
 LUMEN — HANDOFF
 Written 2026-10-17, end of the day the phone started making calls.
-Branch: stage1-boots. Read this, then docs/DECISIONS.md 046-059 for the "why".
+Updated 2026-10-17 (late): the shell got the bar, the themes, the wallpaper and
+the gestures a daily driver needs — and a Modem tile, because ofono crashes.
+Branch: stage1-boots. Read this, then docs/DECISIONS.md 046-061 for the "why".
 
 
 ================================================================
@@ -41,6 +43,24 @@ THE SHELL
   gnome-calls --daemon (so calls arrive without opening the dialler) and
   gsd-rfkill (so Settings sees Bluetooth).
 
+DAILY-DRIVER SHELL (061)
+  Status bar: clock and battery left, cellular (operator, 4G/5G/3G/2G,
+  strength) and Wi-Fi (strength) right. Nothing crosses the camera band; the
+  operator name is the only part that elides.
+  Wallpaper: pick it in Settings > Appearance. The shell reads GNOME's own key
+  out of the apps' GSettings keyfile (/var/lib/lumen/app-config) and follows
+  within two seconds. GNOME's .jxl and .svg wallpapers cannot be decoded by Qt
+  — the dusk landscape stays up instead of a blank screen. Use a .jpg/.png.
+  Theme: Night / Rose / Day, in the control panel under the sliders and in the
+  power menu under "Look". Remembered in /var/lib/lumen/theme.
+  Double tap an empty part of home to sleep; double tap the dark screen to
+  wake. While the screen is off all touches are swallowed, so a pocket cannot
+  press anything.
+  Power menu: Lock, Restart, Restart shell (just the compositor — the
+  container, the modem and audio stay up), Power off.
+  Control panel: a Modem tile that asks twice, then runs
+  /usr/local/sbin/lumen-modem-restart. See the bug list.
+
 
 ================================================================
 3. HOW TO BRING IT UP AFTER A BOOT
@@ -67,42 +87,60 @@ see the bug in section 4.
 4. THE BUGS THAT MATTER, IN ORDER
 ================================================================
 
-(a) FIXED, UNVERIFIED: the dead Recents card per call. Recents now keeps one
+(a) OFONOD CRASHES, AND COMES BACK WITHOUT THE SIM. Twice on 2026-10-17 (a
+    SEGV at 22:43, an abort at 23:23), both inside libgbinder's radio plugin
+    while decoding an IRadioConfig indication -- the log line just before is
+    "[gbinder-radio] WARNING: Failed to decode IRadioConfig indication 1".
+    systemd restarts ofono, but the restarted one often reads the SIM only as
+    far as its ICCID and then logs "Querying PIN authentication state failed":
+    no NetworkRegistration, so no signal, no calls, and the shell says "No
+    modem" with a SIM in the phone. THIS IS THE ONE TO CHASE: everything else
+    in telephony works.
+      Try first: the control panel's Modem tile (tap twice), which runs
+      /usr/local/sbin/lumen-modem-restart -- RIL first, then ofono, never cbd.
+      If that does not bring the network back, re-seat the SIM and tap it
+      again. That is what was needed on 2026-10-17.
+    DECISIONS 061.
+
+(b) FIXED, UNVERIFIED: the dead Recents card per call. Recents now keeps one
     card per app (dropOtherWindowsOf in Main.qml) -- an app's older window stops
     being listed when a newer one appears, process and surface untouched.
     Needs a SIM and a few calls to confirm. DECISIONS 060.
 
-(b) A CP REBOOT STILL BREAKS SIM INIT ("Querying PIN authentication state
+(c) A CP REBOOT STILL BREAKS SIM INIT ("Querying PIN authentication state
     failed"; only recovery found was re-seating the SIM). What IS fixed is the
     way it got triggered: scripts/lumen-modem-up.sh is now idempotent and will
     not re-boot a live CP or restart a working ofono. The underlying failure is
     still there if something does reboot the CP. DECISIONS 060.
 
-(c) MOBILE DATA: ConnectionContext.SetProperty Active returns
+(d) MOBILE DATA: ConnectionContext.SetProperty Active returns
     org.ofono.Error.NotImplemented. The binder plugin's GPRS-context path is
     not wired up for this setup. Registration and voice are unaffected. The
     control panel's Mobile data tile drives ConnectionManager.Powered and does
     not pretend otherwise.
 
-(d) CELLULAR UI: DONE, UNVERIFIED. Operator and bearer in the status bar
-    ("48 LTE", or "No service"), a Mobile data tile in the control panel, and a
-    "signal" glyph we drew ourselves (gen-icons.py LUMEN_EXTRA -- the design
-    system ships none for cellular). All of it reads from ofono in
-    Controls::refresh(). Wants a SIM in the phone to confirm it renders right.
+(e) CELLULAR UI: DONE AND SEEN WORKING ("48 4G 57%" on the bar, 2026-10-17).
+    The first cut rendered nothing at all because the bindings read the
+    properties off sysStatus, which does not have them -- they are on controls.
+    Strength is the mean of the last three readings; ofono's raw number swings
+    between 1 and 57 on a phone lying still, which is worth a look one day.
+    DECISIONS 061.
 
-(e) SENSORS (rotation) need a sensorfw that speaks AIDL. Upstream
+(f) SENSORS (rotation) need a sensorfw that speaks AIDL. Upstream
     sailfishos/sensorfw already has core/hybrisbackend_binder_aidl.cpp;
     Droidian ships 0.14.8 without it. Same shape as the Bluetooth and radio
     fixes: a package build. DECISIONS 052.
 
-(f) The generated linker config breaks /system/bin/service and lshal while it is
+(g) The generated linker config breaks /system/bin/service and lshal while it is
     mounted, because our Android tree lives under /android/ and the generated
     namespaces mix prefixes. It is a tmpfs, so it clears on reboot. Teaching
     lumen-android-prepare to generate a layout-correct one would fix that and
     silence the linker warning every hybris client prints. DECISIONS 057.
 
-(g) Smaller: Firefox does not quite fill the screen; GTK's blue touch droplets;
-    the PIN has no rate limiting (SECURITY.md); the shell runs as root.
+(h) Smaller: Firefox does not quite fill the screen; GTK's blue touch droplets;
+    the PIN has no rate limiting (SECURITY.md); the shell runs as root; Qt
+    cannot decode GNOME's .jxl and .svg wallpapers, so those leave the dusk
+    landscape up.
 
 
 ================================================================
@@ -191,13 +229,13 @@ On the laptop:
 9. IF YOU ONLY DO THREE THINGS NEXT
 ================================================================
 
-1. Put the SIM back in and check 4a and 4d actually behave: a few calls should
-   leave ONE Calls card in Recents, and the status bar should read "48 LTE"
-   with the Mobile data tile live.
-2. Sensors (4e) for rotation -- build upstream sensorfw with its AIDL backend.
+1. The ofono crash (4a). It is the one failure that takes the phone off the
+   network while the owner is using it, and there is a backtrace to start from.
+2. Sensors (4f) for rotation -- build upstream sensorfw with its AIDL backend.
    Same shape as the audio, Bluetooth and radio fixes.
-3. Mobile data (4c), and then the SIM-init-after-CP-reboot failure (4b).
+3. Mobile data (4d), and then the SIM-init-after-CP-reboot failure (4c).
 
-Everything in sections 2-4 was working when the owner stopped for the week; the
-only things touched afterwards are the three in 4a/4b/4d, built and deployed but
-not exercised against a live SIM.
+The shell work in 061 was built, deployed and checked on the device by
+screenshot: the bar, the wallpaper, both theme pickers, the power menu and the
+double-tap gestures (verified against bl_power). One Calls card per app (4b)
+still wants a SIM and a few calls.

@@ -12,27 +12,21 @@ WaylandCompositor {
     socketName: "lumen-0"
 
     // ---- theme ------------------------------------------------------------
-    // Night / Rose / Day all come from the same tokens. A GSettings key
-    // (org.lumenos.shell theme) replaces this in the settings milestone; for
-    // now the environment picks it, and writing /tmp/lumen-theme switches it
-    // live so all three can be checked against the handoff's screenshots.
+    // Night / Rose / Day all come from the same tokens. Appearance owns which
+    // one it is -- it remembers the choice across boots and still picks up a
+    // theme id written into /tmp/lumen-theme, so the nested laptop session can
+    // flip through all three against the handoff's screenshots.
+    Binding {
+        target: Tokens
+        property: "theme"
+        value: appearance.theme
+    }
+
     Component.onCompleted: {
-        if (startTheme && Tokens.themeIds.indexOf(startTheme) >= 0)
-            Tokens.theme = startTheme
         grabber.attach(win)
         imBridge.attach(comp)
         launcher.startSession(comp.socketName)
         powerManager.setScreenOn(true)   // never start on a dark panel
-    }
-
-    Timer {
-        interval: 700; running: true; repeat: true
-        onTriggered: {
-            const wanted = themeWatch.read()
-            if (wanted !== "" && wanted !== Tokens.theme
-                && Tokens.themeIds.indexOf(wanted) >= 0)
-                Tokens.theme = wanted
-        }
     }
 
     WaylandOutput {
@@ -51,9 +45,15 @@ WaylandCompositor {
 
             Wallpaper {
                 anchors.fill: parent
-                // A picture chosen in Settings replaces the dusk landscape;
-                // GSettings wiring lands with the settings milestone.
-                source: ""
+                // A picture chosen in Settings' Appearance panel replaces the
+                // dusk landscape: it writes GNOME's own background keys, and
+                // those are what we read, so the wallpaper picker is Settings
+                // and the shell needs none of its own. GNOME keeps a light and
+                // a dark picture; Day takes the light one, Night and Rose the
+                // dark one, and either falls back to the other.
+                source: Tokens.theme === "light"
+                        ? (appearance.wallpaper || appearance.wallpaperDark)
+                        : (appearance.wallpaperDark || appearance.wallpaper)
             }
 
             Home {
@@ -78,6 +78,10 @@ WaylandCompositor {
                 favorites: comp.favoriteApps
                 letters: appModel.letters()
                 onOpen: (appId) => comp.launch(appId)
+                // Double tap an empty part of home: screen off, same as the
+                // power key. The matching double tap to wake is read by
+                // PowerManager, which sees touches the lock screen never gets.
+                onSleepRequested: comp.sleep()
             }
 
             AppLayer {
@@ -254,12 +258,10 @@ WaylandCompositor {
                 onDismissed: comp.powerMenu = false
                 onLockRequested: {
                     comp.powerMenu = false
-                    comp.refreshLockCounts()
-                    comp.locked = true
-                    lockScreen.reset()
-                    powerManager.setScreenOn(false)
+                    comp.sleep()
                 }
                 onRestartRequested: { comp.powerMenu = false; controls.restart() }
+                onRestartShellRequested: { comp.powerMenu = false; controls.restartShell() }
                 onPowerOffRequested: { comp.powerMenu = false; controls.powerOff() }
             }
 
@@ -276,14 +278,15 @@ WaylandCompositor {
                 // screen. Without this the power key does nothing at all,
                 // because PowerManager swallows it.
                 function onPowerKeyPressed() {
-                    if (powerManager.screenOn) {
-                        comp.refreshLockCounts()
-                        comp.locked = true
-                        lockScreen.reset()
-                        powerManager.setScreenOn(false)
-                    } else {
+                    if (powerManager.screenOn)
+                        comp.sleep()
+                    else
                         powerManager.setScreenOn(true)
-                    }
+                }
+
+                // Two taps on a dark panel.
+                function onWakeRequested() {
+                    powerManager.setScreenOn(true)
                 }
 
                 function onPowerKeyHeld() {
@@ -293,10 +296,7 @@ WaylandCompositor {
                 }
 
                 function onIdleTimeout() {
-                    comp.refreshLockCounts()
-                    comp.locked = true
-                    lockScreen.reset()
-                    powerManager.setScreenOn(false)
+                    comp.sleep()
                 }
 
                 function onVolumeKeyPressed(delta) {
@@ -355,13 +355,18 @@ WaylandCompositor {
                 anchors { left: parent.left; right: parent.right; top: parent.top }
                 clock: comp.clockText
                 network: sysStatus.wifi ? (sysStatus.networkName || "wifi") : ""
+                wifiStrength: sysStatus.wifiSignal
                 // Cellular sits beside Wi-Fi, not instead of it, each with its
-                // own glyph. DECISIONS 060.
-                cell: !sysStatus.cellAvailable ? ""
-                      : sysStatus.cellStatus === "registered"
-                        ? ((sysStatus.cellOperator || "mobile")
-                           + (sysStatus.cellTech ? " " + sysStatus.cellTech.toUpperCase() : ""))
+                // own glyph. It comes from Controls, which is where the ofono
+                // probe lives; the first cut read it off sysStatus, which has
+                // no such properties, so the slot was always empty. DECISIONS 060.
+                cell: !controls.cellAvailable ? ""
+                      : controls.cellStatus === "registered"
+                        ? ((controls.cellOperator || "mobile")
+                           + (comp.bearerName(controls.cellTech)
+                              ? " " + comp.bearerName(controls.cellTech) : ""))
                         : "No service"
+                cellStrength: controls.cellStatus === "registered" ? controls.cellStrength : 0
                 battery: sysStatus.battery
                 charging: sysStatus.charging
                 micInUse: false
@@ -470,6 +475,29 @@ WaylandCompositor {
                 return i
         }
         return -1
+    }
+
+    // ofono names the bearer the way the standards do; a phone says what
+    // generation it is. Anything unknown keeps ofono's own word rather than
+    // being guessed at.
+    function bearerName(tech) {
+        switch (tech) {
+        case "nr":   return "5G"
+        case "lte":  return "4G"
+        case "hspa": case "hsupa": case "hsdpa": case "umts": return "3G"
+        case "gsm":  case "edge":  case "gprs": return "2G"
+        case "":     case undefined: return ""
+        default:     return tech.toUpperCase()
+        }
+    }
+
+    // Screen off, locked: the power key, the idle timer, the power menu's Lock
+    // and a double tap on home all mean exactly this, so they all call it.
+    function sleep() {
+        refreshLockCounts()
+        locked = true
+        lockScreen.reset()
+        powerManager.setScreenOn(false)
     }
 
     // What has been started but has not put a window up yet. Calls takes ~20s

@@ -9,6 +9,18 @@
 #include <sys/prctl.h>
 #include <csignal>
 
+// Where apps keep their configuration and their GSettings. It is the shell's
+// own directory rather than root's home so the phone's apps never pick up a
+// developer's desktop settings, and it is persistent rather than in /tmp
+// because the wallpaper, the dark-mode preference and everything else an app
+// stores has to survive a restart. Appearance reads the GSettings keyfile
+// under here to find the wallpaper the owner chose (shellservices.h).
+inline QString lumenAppConfig() { return QStringLiteral("/var/lib/lumen/app-config"); }
+inline QString lumenKeyfile()
+{
+    return lumenAppConfig() + QStringLiteral("/glib-2.0/settings/keyfile");
+}
+
 // The app session: one private D-Bus session bus shared by every app the shell
 // starts, like a real phone session, plus the environment apps run with.
 class Launcher : public QObject
@@ -62,15 +74,22 @@ public:
 
         // Phone settings for GTK apps, kept out of the host desktop's dconf:
         // button-layout ':' removes close/minimize/maximize from headerbars.
-        const QString config = QDir::tempPath() + "/lumen-spike-config";
+        //
+        // Seeded once, never rewritten. The spike truncated this file at every
+        // start, which meant a wallpaper chosen in Settings lasted exactly
+        // until the next restart of the shell -- and the owner, reasonably,
+        // read that as the wallpaper not changing at all.
+        const QString config = lumenAppConfig();
         QDir().mkpath(config + "/glib-2.0/settings");
-        QFile keyfile(config + "/glib-2.0/settings/keyfile");
-        if (keyfile.open(QIODevice::WriteOnly | QIODevice::Truncate))
-            keyfile.write("[org/gnome/desktop/wm/preferences]\n"
-                          "button-layout=':'\n"
-                          "[org/gnome/desktop/interface]\n"
-                          "color-scheme='prefer-dark'\n"   // WP default: dark theme
-                          "accent-color='blue'\n");        // closest libadwaita accent to cobalt
+        if (!QFile::exists(lumenKeyfile())) {
+            QFile keyfile(lumenKeyfile());
+            if (keyfile.open(QIODevice::WriteOnly | QIODevice::Truncate))
+                keyfile.write("[org/gnome/desktop/wm/preferences]\n"
+                              "button-layout=':'\n"
+                              "[org/gnome/desktop/interface]\n"
+                              "color-scheme='prefer-dark'\n"   // WP default: dark theme
+                              "accent-color='blue'\n");        // closest libadwaita accent to cobalt
+        }
         m_env.insert("XDG_CONFIG_HOME", config);
         m_env.insert("GSETTINGS_BACKEND", "keyfile");
 
