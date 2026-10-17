@@ -1626,3 +1626,73 @@ HAL and risks the working audio, so it is the fallback, not the first try.
 After that the chain is: rild up → it registers radio interfaces → ofono binds them. ofono's binder
 plugin is HIDL-era while this image is AIDL (052, 053), so expect that gap next, with
 `libgbinder-radio` 1.5.4 already installed as the likely place to look.
+
+### 057 — The RIL attaches to the modem; the last gap is HIDL vs AIDL radio (2026-10-17)
+
+Following 056, `rild_exynos` now runs and **opens the modem's IPC channels** — `cpif: ipc_open:
+umts_ipc0` and `umts_ipc1 by rild_exynos` — so the RIL is attached to the CP over SIT. Three
+corrections and one real blocker got us there.
+
+**The audio-extension theory in 056 was wrong.** `vendor.google.whitechapel.audio.audioext@4.0::IAudioExt/default`
+**is** registered, and the process serving it is **our PulseAudio** (`lshal` points at its pid):
+PA loads the audio HAL in-process through libhybris, and the HAL registers its own extension. So
+nothing was missing there, and the gbinder stub written for it was deleted unused. Two things were
+learned on the way and are worth keeping: Android's `servicemanager` would not accept a stub
+registration of the AIDL `vendor.google.whitechapel.audio.extension.IAudioExtension/default`
+(gbinder reported success, `service check` still said "not found" — most likely because the name is
+not declared in a VINTF manifest), and the HIDL interface *is* declared in
+`/vendor/etc/vintf/manifest.xml`, which is why the HAL's own registration works.
+
+**The real blocker was `libicuuc.so`.** strace put it beyond doubt — rild's last act before
+`exit_group(1)`:
+
+    openat("/android/system/lib64/libicuuc.so") = ENOENT
+    openat("/odm/lib64/libicuuc.so")            = ENOENT
+    openat("/android/vendor/lib64/libicuuc.so") = ENOENT
+    exit_group(1)
+
+ICU is in the i18n apex (`/apex/com.android.i18n/lib64/libicuuc.so`), which bionic cannot find
+because **`/linkerconfig/ld.config.txt` does not exist** — the warning every hybris client has been
+printing all along. `LD_LIBRARY_PATH` does not help: bionic uses namespace configuration, not that
+variable.
+
+**Generating the linker config makes rild live.** `/apex/com.android.runtime/bin/linkerconfig
+--target /linkerconfig` produces a 1189-line `ld.config.txt`, and with it rild survives
+indefinitely instead of exiting in five seconds, and attaches to `umts_ipc0`/`umts_ipc1`.
+
+**But that config does not fit our mount layout, so it is left off.** Our Android tree is bind-mounted
+under `/android/`, while the generated namespaces mix prefixed and unprefixed paths, so
+`/system/bin/service` and `lshal` stop linking at all:
+
+    CANNOT LINK EXECUTABLE "/system/bin/service": library "libc.so" ... not accessible
+    for the namespace "(default)" ... permitted_paths=".../apex/com.android.runtime/lib64/bionic"
+
+Rewriting `/apex/` to `/android/apex/` in the file fixes some of it but not the `permitted_paths`
+of every namespace. **PulseAudio was restarted with the patched config and came back with its sinks
+intact**, so audio is not at risk either way, but losing `service`/`lshal` costs us the tools used
+to diagnose all of this. `/linkerconfig` is a tmpfs, so it never survives a reboot; it is currently
+**unmounted**, and generating it is a per-session step whenever the RIL is wanted. Teaching
+`lumen-android-prepare` to generate a *correct* config for the `/android/` layout is the proper fix
+and would remove the linker warning from every hybris client at once.
+
+**Also corrected from 056:** `vendor.rild.libpath` was already `libsitril.so`, so rild loads the
+right RIL on its own and needs no `-l`; the "RIL_Init not defined or exported" error came from
+guessing `libril_sitril.so`. Unrelated, and noticed while reading logs:
+`/vendor/bin/hw/android.hardware.usb.gadget-service.gs101` SIGABRTs every five seconds in a restart
+loop of its own.
+
+**The last gap, and it is the same one as sensors and Bluetooth.** With the CP online and the RIL
+attached, ofono still cannot bind:
+
+    binder-wait: Waiting for android.hardware.radio@1.0::IRadio/slot1
+
+ofono's binder plugin waits for the **HIDL** radio interface; rild on this Android 16 vendor image
+publishes **AIDL**. Droidian ships `ofono-binder-plugin` 1.1.15 and `libgbinder-radio` 1.5.4, both
+HIDL-era, while upstream `mer-hybris` has AIDL support in both (26 and 11 code references
+respectively). So this is a **build**, exactly like bluebinder (053), against the libgbinder 1.1.54
+already built on the phone — not a port, and not new code.
+
+**Next session, in order:** build upstream `libgbinder-radio` and `ofono-binder-plugin`; generate a
+layout-correct linker config in `lumen-android-prepare`; then ofono should bind the radio and a SIM
+can finally be tested. There is still no SIM in the phone, which is needed for registration, calls,
+SMS or data.
