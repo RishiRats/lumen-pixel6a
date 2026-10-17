@@ -7,7 +7,7 @@
 # `fastboot flash boot` (see docs/ROADMAP.md).
 set -euo pipefail
 
-SRC=${1:-/home/droidian/lumen-shell}
+SRC=${1:-/home/droidian/lumen-shell-new}
 DEST=/opt/lumen-shell
 
 [ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
@@ -16,6 +16,12 @@ DEST=/opt/lumen-shell
 echo "== building in $SRC"
 cmake -S "$SRC" -B "$SRC/build" -G Ninja >/dev/null
 cmake --build "$SRC/build" -j"$(nproc)"
+
+# The binary name follows the source tree: the handoff shell is lumen-shell,
+# the first spike was lumen-shell-spike. Keep whichever is already installed
+# as a way back.
+BIN=lumen-shell
+[ -f "$SRC/build/$BIN" ] || BIN=lumen-shell-spike
 
 if [ -f "$SRC/lumen-drm-shim.c" ]; then
     echo "== the DRM pitch shim (the DPP ignores pitches[0]; see DECISIONS 027)"
@@ -29,7 +35,8 @@ fi
 
 echo "== installing to $DEST"
 install -d "$DEST"
-install -m755 "$SRC/build/lumen-shell-spike" "$DEST/lumen-shell-spike"
+[ -f "$DEST/lumen-shell-spike" ] && cp -n "$DEST/lumen-shell-spike" "$DEST/lumen-shell-spike.bak" || true
+install -m755 "$SRC/build/$BIN" "$DEST/$BIN"
 
 echo "== unit"
 install -m644 "$SRC/lumen-shell.service" /etc/systemd/system/lumen-shell.service
