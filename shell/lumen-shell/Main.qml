@@ -311,7 +311,7 @@ WaylandCompositor {
                     y: Tokens.statusbarH
                     x: modelData.side === "left" ? 0 : parent.width - width
                     preventStealing: true
-                    enabled: comp.currentApp >= 0 && comp.recentsProgress < 0.01
+                    enabled: comp.currentApp >= 0 && comp.recentsProgress < 0.01 && !comp.locked
                     property real startX: 0
                     onPressed: (m) => startX = m.x
                     onReleased: (m) => {
@@ -333,6 +333,10 @@ WaylandCompositor {
 
             GestureStrip {
                 id: gestures
+                // Nothing the strip opens may be reachable from the lock
+                // screen: the panels show notification text, Wi-Fi and
+                // airplane switches, and a screenshot button.
+                enabled: !comp.locked
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 onSwipeHeld: (which) => {
                     // Swipe up the middle and rest: recents.
@@ -491,6 +495,8 @@ WaylandCompositor {
     property real recentsProgress: 0
 
     function setRecents(open) {
+        if (open && locked)
+            return
         if (open)
             sweepClosedWindows()
         recentsProgress = open ? 1 : 0
@@ -498,6 +504,18 @@ WaylandCompositor {
 
     // ---- lock -------------------------------------------------------------
     property bool locked: false
+
+    onLockedChanged: {
+        if (!locked)
+            return
+        // Whatever was open goes away with the lock, so nothing of it is
+        // left on screen or one tap away.
+        controlsProgress = 0
+        notifyProgress = 0
+        recentsProgress = 0
+        banner.hide()
+        home.closePeek()
+    }
     property var lockCounts: []
 
     // Who has been in touch and how many times. Never what they said: the
@@ -531,6 +549,8 @@ WaylandCompositor {
     property double nowMs: Date.now()      // ticked so the card ages read right
 
     function setNotifications(open) {
+        if (open && locked)
+            return
         notifyProgress = open ? 1 : 0
         if (open) {
             nowMs = Date.now()
@@ -636,6 +656,8 @@ WaylandCompositor {
     property real controlsProgress: 0
 
     function setControls(open) {
+        if (open && locked)
+            return
         controlsProgress = open ? 1 : 0
         if (open) {
             recentsProgress = 0
