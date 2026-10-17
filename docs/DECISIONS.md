@@ -1507,3 +1507,69 @@ interfaces that do exist are AIDL, while ofono's binder plugin is the HIDL-era o
 sequence recovered, the `by-name` links, and an AIDL radio client — three independent pieces, the
 first of which is not documented anywhere in the images on the phone. Audio, Bluetooth and sensors
 were all one-component fixes; this is not.
+
+### 055 — The modem boots: modem_state is ONLINE (2026-10-17)
+
+`/sys/devices/platform/cpif/modem_state` reads **ONLINE**, stably, and `rfsd` is serving the CP.
+DECISIONS 043's first and hardest blocker — "the modem is never booted" — is solved.
+`scripts/lumen-modem-up.sh` does it.
+
+**The invocation, and how it was found.** No init service for `cbd` exists anywhere on this device
+(DECISIONS 054 checked /vendor, stock system/system_ext/product and the apexes), so it was
+reconstructed from three sources: `cbd`'s own getopt string (`hdt:s:b:m:n:o:p:P:B:D:`, with a usage
+block that documents only some of it), the `init.baseband.rc` of Exynos 990 devices carrying the
+same modem family, and LineageOS's `cpboot_v3` source for the parts the binary does not explain.
+
+    cbd -t s5100sit -P by-name/modem -bs -me -B umts_boot0 -D umts_dm0
+
+**The one thing that mattered most: `-t s5100sit`, not `s5100`.** Both are accepted. Plain `s5100`
+selects a path that wants `/mnt/vendor/efs/nv_5g_data.bin` for the normal NV and leaves the
+*protected* NV path null, so it always died at
+
+    NV(/mnt/vendor/efs/nv_5g_data.bin) opened (fd 8)
+    ERR! NV((null)) open fail (Bad address)
+    ERR! prepare_boot_args fail / start boot fail
+
+`s5100sit` is the SIT variant: `max_stage` 8 rather than 7, and the `nv_normal.bin` +
+`nv_protected.bin` pair this phone actually has. In LineageOS's source those two paths are
+compile-time defaults inside `#ifdef CONFIG_PROTOCOL_SIT`, which is why no command-line option sets
+them. `-t s5300` is rejected ("Unknown modem") even though the binary prints "S5300 SPI boot
+device" from the CDT, and `-s` is not a protected-NV option at all but "SRINFO type" (it exits 234).
+
+Other pieces: `-P` takes a path under `/dev/block`, and Droidian has no `/dev/block/by-name` — but
+udev does provide `/dev/disk/by-partlabel`, so the script builds the links from it for the active
+slot. The firmware is not read from the `modem` partition directly; cbd picks
+`/mnt/vendor/modem_img/images/default/modem.bin` and loads 8 stages: TOC, BOOT, MAIN, VSS, APM,
+NV_NORM, NV_PROT. It reads the board id from `ro.boot.cdt_hwid` (platform 2, product 5, board 6,
+rf_sku 3); the omarchy-mobile Tensor G2 port reports the main firmware hangs after INIT_END without
+it, so its presence here matters.
+
+**rfsd is required too.** Until it runs the kernel repeats
+`umts_rfs0 ... rx_demux fail (err -19)` and `oem_ipc1 is not opened` — the CP is alive and pushing
+remote-filesystem and OEM IPC traffic that nothing is listening for. `/vendor/bin/rfsd` needs no
+arguments; it logs `ModemStateMonitor::OnModemBootDone] Modem is ONLINE`, opens `umts_rfs0`, and the
+errors stop.
+
+**NV safety.** EFS is remounted **read-only** before cbd runs, and the boot succeeds that way, so
+nothing writes the radio calibration. This matters: an earlier attempt with no `-t` at all found
+`nv_5g_data.bin` missing and **created** it (524288 bytes) in the live EFS. `nv_normal.bin` and
+`nv_protected.bin` were verified unchanged by md5 afterwards, and the stray file was removed. Fresh
+images of `efs`, `efs_backup` and `modem_userdata` plus a tar of the live EFS files were taken to
+`~/lumen-backups/pre-modem-20261017/` first. CLAUDE.md rule 3 stands: the modem stack never writes
+those partitions, which is also the rule the omarchy-mobile port adopted.
+
+**What is still missing for calls, SMS and data: a client that speaks SIT.** The CP is up and
+serving, but nothing talks to it. `rild_exynos` starts and exits 0 because
+`vendor.samsung_slsi.telephony.hardware.radioExternal@1.0::IOemSlsiRadioExternal/rilExternal` is
+not on this device at all (hwservicemanager: "Tried to start ... as a lazy service, but was unable
+to"), and it is proprietary, so that route is closed. ofono's binder plugin wants a HIDL radio HAL,
+and this image has only AIDL — the same gap as Bluetooth (053) and sensors (052).
+
+The precedent to follow is **omarchy-mobile** (MIT, `derekross/omarchy-mobile`), which has the same
+modem family ONLINE on cheetah/gs201 and, as of 2026-10-13, answering SIT requests with its own
+`omamobile-modem` userspace. Its `device/cheetah/MODEM-PLAN.md` is the best available map, including
+warnings we should respect: never touch the modem's PCIe BARs from userspace while CPIF may have the
+link down (it hung their SoC), and every modem power-off costs one recovered UFS error-handler pass.
+
+**So the modem is now one component away rather than three.** The CP boot sequence and the by-name
+problem are both solved; what remains is a SIT client, and one exists to port rather than invent.
