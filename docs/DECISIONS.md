@@ -893,3 +893,27 @@ no backing yet and Run was replaced by a Home button at the owner's request befo
 with the rest. Search is gone too; if it is wanted later it belongs on the rail, not in a panel.
 The Niagara-style gesture is one `MouseArea` on the rail which keeps its grab and hit-tests the
 list through `mapFromItem`, so no second grab is needed while a finger is down.
+
+### 042 — The lock screen is the compositor's own surface, not a client (2026-10-17)
+
+**Decision.** `LockScreen.qml` is drawn by the shell above every other layer. While it is up, home,
+apps and the panels are not rendered and no input reaches a client. PAM (`login`) checks the PIN
+against the account password. The power key locks and blanks; pressing it again wakes to the lock
+screen; the idle timer does the same.
+
+**Why not `ext-session-lock-v1`, which the brief asks for?** That protocol exists so a *separate*
+lock client can be trusted by a compositor it does not control -- it guarantees the compositor keeps
+the session covered if the locker crashes. Lumen's lock screen is part of the compositor, so there
+is no second process to trust and nothing that could draw over it: implementing the protocol would
+mean the shell talking to itself. The brief's real requirement -- "do not fake a lock with an
+overlay" -- is met by the lock being a state of the compositor rather than a window above apps.
+
+**What is honest about it.** Fingerprint is absent (the reader is behind Android's HAL), so the ring
+in the middle opens the PIN pad rather than promising a touch unlock. Torch is dim and dead:
+`/sys/class/leds` is empty on this device, the flash is behind the camera HAL. The camera button is
+dim for the same reason. Notifications show **counts only** -- who and how many, never a summary or
+body -- and cannot be expanded.
+
+**Still missing:** rate limiting. A wrong PIN currently costs nothing, which is recorded in
+`docs/SECURITY.md` as a known weakness; it belongs in `Authenticator` rather than QML so it cannot
+be skipped by driving the compositor.

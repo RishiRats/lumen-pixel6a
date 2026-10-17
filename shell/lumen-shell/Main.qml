@@ -59,7 +59,7 @@ WaylandCompositor {
             Home {
                 id: home
                 anchors.fill: parent
-                visible: !appLayer.hasApp
+                visible: !appLayer.hasApp && !comp.locked
                 clock: comp.clockText
                 date: comp.dateText
                 favorites: comp.favoriteApps
@@ -149,7 +149,7 @@ WaylandCompositor {
                 onTriggered: comp.takeScreenshot()
             }
 
-            // ---- notifications -------------------------------------------
+    // ---- notifications -------------------------------------------
             Item {
                 id: notifyLayer
                 anchors.fill: parent
@@ -204,6 +204,19 @@ WaylandCompositor {
                 }
             }
 
+            // ---- lock ----------------------------------------------------
+            // Above every other layer: while this is up, no app surface is
+            // drawn and no input reaches one.
+            LockScreen {
+                id: lockScreen
+                anchors.fill: parent
+                visible: comp.locked
+                clock: comp.clockText
+                date: comp.dateText
+                counts: comp.lockCounts
+                onUnlocked: comp.locked = false
+            }
+
             // Volume and brightness say what they did, then go away.
             Osd {
                 id: osd
@@ -212,6 +225,27 @@ WaylandCompositor {
 
             Connections {
                 target: powerManager
+
+                // Short press: screen off and lock, or wake to the lock
+                // screen. Without this the power key does nothing at all,
+                // because PowerManager swallows it.
+                function onPowerKeyPressed() {
+                    if (powerManager.screenOn) {
+                        comp.refreshLockCounts()
+                        comp.locked = true
+                        lockScreen.reset()
+                        powerManager.setScreenOn(false)
+                    } else {
+                        powerManager.setScreenOn(true)
+                    }
+                }
+
+                function onIdleTimeout() {
+                    comp.refreshLockCounts()
+                    comp.locked = true
+                    lockScreen.reset()
+                    powerManager.setScreenOn(false)
+                }
 
                 function onVolumeKeyPressed(delta) {
                     if (!controls.volumeAvailable) {
@@ -439,6 +473,33 @@ WaylandCompositor {
         recentsProgress = open ? 1 : 0
     }
 
+    // ---- lock -------------------------------------------------------------
+    property bool locked: false
+    property var lockCounts: []
+
+    // Who has been in touch and how many times. Never what they said: the
+    // lock screen gets counts only (docs/SECURITY.md).
+    function refreshLockCounts() {
+        lockCounts = notificationCounts()
+    }
+
+    function notificationCounts() {
+        const byApp = {}
+        for (let i = 0; i < notifyModelStore.count; i++) {
+            const n = notifyModelStore.get(i)
+            const key = n.appName || "system"
+            if (!byApp[key])
+                byApp[key] = { "appName": key, "count": 0, "critical": false }
+            byApp[key].count++
+            if (n.urgency === 2)
+                byApp[key].critical = true
+        }
+        const out = []
+        for (const key in byApp)
+            out.push(byApp[key])
+        return out
+    }
+
     // ---- notifications ----------------------------------------------------
     ListModel { id: notifyModelStore }
     readonly property ListModel notifyModel: notifyModelStore
@@ -467,6 +528,7 @@ WaylandCompositor {
         if (!entry)
             return
         notifyModelStore.remove(index)
+        refreshLockCounts()
         // reason 2: dismissed by the user.
         notifications.close(entry.nid, 2)
     }
@@ -518,6 +580,8 @@ WaylandCompositor {
 
             // Do not disturb keeps the list but holds the banner back, and a
             // banner over the open panel would be silly.
+            comp.refreshLockCounts()
+
             if (!comp.doNotDisturb && comp.notifyProgress < 0.5)
                 banner.show(appName || "system", summary, body, urgency)
         }
@@ -527,6 +591,7 @@ WaylandCompositor {
             // reason 2 is the shell's own dismissal, already removed above.
             if (index >= 0 && reason !== 2)
                 notifyModelStore.remove(index)
+            comp.refreshLockCounts()
         }
     }
 

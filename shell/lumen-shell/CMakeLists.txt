@@ -33,6 +33,7 @@ qt_add_qml_module(lumen-shell
         NotificationCard.qml
         Banner.qml
         Osd.qml
+        LockScreen.qml
 )
 
 # Clearing a wl_surface's role needs one private Qt member (SurfaceRoleFix in
@@ -53,3 +54,15 @@ endforeach()
 
 target_link_libraries(lumen-shell PRIVATE
     Qt6::Gui Qt6::Qml Qt6::Quick Qt6::WaylandCompositor Qt6::DBus)
+
+# The lock screen authenticates through PAM. Without it the shell still runs,
+# but it says so on the lock screen rather than letting anyone in.
+find_library(PAM_LIBRARY pam)
+find_path(PAM_INCLUDE_DIR security/pam_appl.h)
+if(PAM_LIBRARY AND PAM_INCLUDE_DIR)
+    target_compile_definitions(lumen-shell PRIVATE LUMEN_HAVE_PAM)
+    target_include_directories(lumen-shell PRIVATE ${PAM_INCLUDE_DIR})
+    target_link_libraries(lumen-shell PRIVATE ${PAM_LIBRARY})
+else()
+    message(WARNING "PAM not found: the shell will not be able to unlock")
+endif()

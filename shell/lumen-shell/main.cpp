@@ -76,6 +76,7 @@ int main(int argc, char *argv[])
     AppModel appModel;
     Launcher launcher;
     Controls controls;
+    Authenticator auth;
     NotificationServer notifier;
     new NotificationAdaptor(&notifier);   // owned by the server
 
@@ -91,6 +92,7 @@ int main(int argc, char *argv[])
     ctx->setContextProperty(QStringLiteral("appModel"), &appModel);
     ctx->setContextProperty(QStringLiteral("launcher"), &launcher);
     ctx->setContextProperty(QStringLiteral("controls"), &controls);
+    ctx->setContextProperty(QStringLiteral("auth"), &auth);
     ctx->setContextProperty(QStringLiteral("notifications"), &notifier);
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     ctx->setContextProperty(QStringLiteral("startTheme"),
