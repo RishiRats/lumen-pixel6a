@@ -236,7 +236,8 @@ Item {
                     // modem" is the honest state rather than a dead "Off".
                     // Activating a context still returns NotImplemented
                     // (DECISIONS 059), so this reports the radio's data side.
-                    subtitle: !controls.mobileDataAvailable ? "No modem"
+                    subtitle: !controls.mobileDataAvailable
+                              ? (controls.cellAvailable ? "No service" : "No modem")
                               : (controls.mobileData
                                  ? (controls.cellTech ? controls.cellTech.toUpperCase() : "On")
                                  : "Off")

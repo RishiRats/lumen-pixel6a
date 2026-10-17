@@ -309,12 +309,19 @@ private:
                 // and give it three tries before admitting the modem is gone.
                 if (++m_cellMisses < 3)
                     return;
-                m_cellAvailable = false;
                 m_cellStatus.clear();
                 m_cellOperator.clear();
                 m_cellTech.clear();
                 m_cellStrength = 0;
                 m_cellSamples.clear();
+                // There is a difference between "no modem" and "a modem with
+                // no network", and the owner should be able to see it: with
+                // ofono crashed and restarted the SIM reads only as far as its
+                // ICCID, NetworkRegistration never appears, and a bar that
+                // just goes blank looks like the shell lost the phone. Ask
+                // whether the modem object is there at all, and if it is, keep
+                // the glyph and say No service.
+                probeModemPresent();
                 return;
             }
             m_cellMisses = 0;
@@ -334,6 +341,19 @@ private:
             for (int sample : m_cellSamples)
                 total += sample;
             m_cellStrength = total / m_cellSamples.size();
+        });
+    }
+
+    // Is there a modem at all, whatever the network says?
+    void probeModemPresent()
+    {
+        capture(QStringLiteral("gdbus"),
+                {QStringLiteral("call"), QStringLiteral("--system"),
+                 QStringLiteral("-d"), QStringLiteral("org.ofono"),
+                 QStringLiteral("-o"), QStringLiteral("/ril_0"),
+                 QStringLiteral("-m"), QStringLiteral("org.ofono.Modem.GetProperties")},
+                [this](const QString &out) {
+            m_cellAvailable = out.startsWith(QLatin1Char('('));
         });
     }
 

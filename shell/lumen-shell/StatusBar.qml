@@ -40,7 +40,9 @@ Item {
     // and clipped the battery percentage on the right.
     component Pill: Rectangle {
         default property alias content: row.data
-        implicitWidth: Math.min(row.implicitWidth + Tokens.space3 * 2, bar.pillMax)
+        // space2 of padding, not space3: the last eight units are the
+        // difference between "No service" reading in full and eliding.
+        implicitWidth: Math.min(row.implicitWidth + Tokens.space2 * 2, bar.pillMax)
         implicitHeight: 26
         radius: height / 2
         color: Tokens.c.panel
@@ -49,7 +51,7 @@ Item {
 
         RowLayout {
             id: row
-            anchors { fill: parent; leftMargin: Tokens.space3; rightMargin: Tokens.space3 }
+            anchors { fill: parent; leftMargin: Tokens.space2; rightMargin: Tokens.space2 }
             // Modules sit apart; an icon stays tight against its own number.
             spacing: Tokens.space2
         }
