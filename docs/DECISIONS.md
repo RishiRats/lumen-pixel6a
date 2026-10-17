@@ -987,8 +987,35 @@ AoC daemons (`aocd`/`aocxd` run and four audio HALs register in `lshal`), and th
 service holding the device (stopping it changes nothing). Reloading `trusty-ipc` live is impossible:
 `gsa`, `aoc_core`, `samsung_dma_heap`, `abrolhos`, `ufs_exynos_gs` and `sjtag_driver` all hold it.
 
-**Next, in order.** Find why the TEE announces no tipc device to a kernel it otherwise talks to:
-compare the DTB our boot image carries against stock for the trusty/tipc nodes and their reserved
-memory, then check whether the secure side gates tipc on the verified-boot state -- if it does, AoC
-(and audio, and sensors) may need the custom AVB key and a relocked bootloader, which is Stage 6
-work and would change what Stage 2 can promise.
+**Then the TEE said it itself.** `/dev/trusty-log0` carries the secure side's own log, and it reads:
+
+    boot args 0x*** 0x*** 0x1000 0x0
+    initializing trusty (Project: slider, Build: 14479685, Built: 20:54:31 Nov 21 2025)
+    otp-proxy-srv: 155: service is online
+    validate_descr:1158: unexpected status 1
+
+So the TEE is alive and brings one service online, and then **rejects the virtio descriptor our
+kernel hands it** at `SMC_SC_VIRTIO_START`. Nothing after that can happen: no tipc device is
+announced, `GO_ONLINE` is never sent, and the trusty IRQ (GICv3 13, `/proc/interrupts`) reads
+**zero on every core** -- the secure side has never once signalled us asynchronously, though
+synchronous SMC calls work (that is how the api-5 handshake succeeded).
+
+**What has been ruled out since:**
+- *The DTB.* Our boot image is kernel + ramdisk only; the device tree comes from stock
+  `vendor_boot`, which we do not touch.
+- *Kernel config.* Extracting `.config` from both our kernel image and stock's with
+  `extract-ikconfig` gives **zero TRUSTY or VIRTIO differences** (98 unrelated lines differ: PID_NS,
+  LTO, MODULE_SIG_PROTECT, TRIM_UNUSED_KSYMS, some netfilter).
+- *A missing IRQ driver.* `trusty-irq.o` is compiled into `trusty-core.ko` (its Kbuild), which is
+  loaded, and the IRQ is registered.
+- *Module load order.* The vendor `modules.load` already has core, log, test, virtio, then ipc.
+- *A warm-reboot artifact.* The obvious theory -- that the TEE only lets virtio start once per
+  power cycle, so every reboot after the first fails -- was tested with a full cold boot. Same
+  error, same missing device, still no sound card. It fails on the very first attempt.
+
+**Next.** `trusty-virtio.c` is in the tree we build from (`private/google-modules/trusty`), so the
+cheap next step is rebuilding just that module with the descriptor it passes and the return of
+`SMC_SC_VIRTIO_START` logged, and comparing that against what this Trusty build (Nov 2025, newer
+than the public LK source, which has no `validate_descr` at all) expects. Only if that comes back
+clean is verified-boot gating worth suspecting -- and that would push audio and sensors behind the
+custom AVB key and relocking, which is Stage 6 and would change what Stage 2 can promise.
