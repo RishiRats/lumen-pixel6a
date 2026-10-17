@@ -55,6 +55,14 @@ Item {
             // events instead (DECISIONS 035).
             readonly property string appId: (model.surf && model.surf.toplevel)
                                             ? model.surf.toplevel.appId : ""
+            // Firefox is driven with pointer events because it ignores
+            // wl_touch (DECISIONS 035). GTK apps keep touch, and that is a
+            // trade, not a preference: driving them with the pointer does
+            // clear the blue "droplets" (GTK's touch text handles, which pile
+            // up at the caret and never clear -- measured), but GTK then stops
+            // asking for an input method at all, so the keyboard never comes
+            // up by itself. A keyboard that appears beats a caret that looks
+            // tidy. See docs/debug-log.md.
             readonly property bool pointerQuirk:
                 ["firefox", "Navigator", "org.mozilla.firefox"].indexOf(appId) >= 0
 
@@ -73,6 +81,14 @@ Item {
             Component.onCompleted: {
                 if (model.surf && model.surf.toplevel)
                     model.surf.toplevel.sendMaximized(root.clientSize)
+                const wl = model.surf ? model.surf.surface : null
+                if (wl && wl.childAdded)
+                    wl.childAdded.connect(function (child) {
+                        console.warn("lumen: subsurface added to", surfaceItem.appId,
+                                     "size", child.destinationSize
+                                             ? (child.destinationSize.width + "x"
+                                                + child.destinationSize.height) : "?")
+                    })
             }
 
             // One configure at map time is not enough for everything: Firefox

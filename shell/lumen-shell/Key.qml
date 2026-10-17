@@ -1,7 +1,8 @@
 import QtQuick
 
-// One key. Repeats while held, like a real keyboard, and says what it is in
-// the shell's own type rather than a glyph nobody has to learn.
+// One key. Holding a key that has alternates opens them above it (the owner's
+// "droplets"): slide onto one and let go to type it. Keys without alternates
+// repeat while held instead, which is what backspace is for.
 Rectangle {
     id: key
 
@@ -9,8 +10,15 @@ Rectangle {
     property bool small: false      // a word rather than a character
     property bool held: false       // shift, when it is on
     property bool accent: false     // enter
+    property var alternates: []     // extra characters, shown on a long press
+    property bool repeats: false    // hold to repeat (backspace)
 
     signal activated()
+    signal alternatePicked(string character)
+    // The keyboard draws the popup, because a key cannot draw outside itself.
+    signal alternatesOpened(Item origin, var characters)
+    signal alternatesMoved(real sceneX)
+    signal alternatesClosed(bool pick)
 
     radius: Tokens.radiusSm
     color: held || accent ? Tokens.c.accent
@@ -27,13 +35,55 @@ Rectangle {
         }
     }
 
+    // A hint that there is more under this key, as every phone keyboard has.
+    Text {
+        visible: key.alternates.length > 0 && !key.small
+        anchors { right: parent.right; top: parent.top
+                  rightMargin: 4; topMargin: 2 }
+        text: key.alternates[0]
+        color: Tokens.c.inkMuted
+        font { family: Tokens.fontFamily; pixelSize: Tokens.type.tag.size - 2 }
+    }
+
+    property bool showingAlternates: false
+
     MouseArea {
         id: press
         anchors.fill: parent
-        onPressed: key.activated()
-        onPressAndHold: repeater.start()
-        onReleased: repeater.stop()
-        onCanceled: repeater.stop()
+        preventStealing: true
+
+        onPressed: {
+            if (!key.repeats)
+                key.activated()      // type on press: it feels immediate
+        }
+        onPressAndHold: {
+            if (key.alternates.length > 0) {
+                key.showingAlternates = true
+                key.alternatesOpened(key, key.alternates)
+            } else if (key.repeats) {
+                repeater.start()
+            }
+        }
+        onPositionChanged: (m) => {
+            if (key.showingAlternates)
+                key.alternatesMoved(key.mapToItem(null, m.x, m.y).x)
+        }
+        onReleased: {
+            repeater.stop()
+            if (key.showingAlternates) {
+                key.showingAlternates = false
+                key.alternatesClosed(true)
+            } else if (key.repeats) {
+                key.activated()      // a plain tap on a repeating key
+            }
+        }
+        onCanceled: {
+            repeater.stop()
+            if (key.showingAlternates) {
+                key.showingAlternates = false
+                key.alternatesClosed(false)
+            }
+        }
     }
 
     Timer {

@@ -500,3 +500,23 @@ Reverted to the shell's own units for now (`clientScale: 1`). The proper fix is 
 layout with `transformOrigin: Item.TopLeft` -- Qt maps events through an item's transform, so input
 would stay correct while the buffer still covers the screen 1:1. Untested; the owner stopped this
 line of work to keep the phone usable.
+
+## The blue droplets in text fields (2026-10-17)
+
+The owner saw blue blobs pile up in GNOME Text Editor -- "the more characters you type, the more
+blue droplets pop up" -- clustered at the start of the line rather than following the caret.
+
+They are **GTK's touch text handles**. Ruled out first, with logging on the device: they are not
+`xdg_popup`s (zero popups are ever created while typing) and not subsurfaces. Driving the app with
+pointer events instead of touch (`pointerQuirk` in `AppLayer.qml`) makes them disappear completely
+and the typed text reads normally -- proof of what they are.
+
+That is not the fix, though: with pointer input GTK stops requesting an input method, so
+`InputMethodBridge` never reports `wantsInput` and the on-screen keyboard no longer appears when a
+field is focused. A keyboard that appears is worth more than a tidy caret, so GTK apps keep touch
+and the droplets stay for now.
+
+What is left to find out is why the handles stack instead of following the caret -- phosh runs the
+same GTK apps over touch without this. The next thing to look at is damage: whether the handles are
+drawn into the app's own shm buffer and our compositor leaves stale pixels when the client repaints
+only part of it.

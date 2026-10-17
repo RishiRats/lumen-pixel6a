@@ -777,6 +777,14 @@ WaylandCompositor {
             toplevel.appIdChanged.connect(function () { comp.noteWindow(toplevel.appId) })
             comp.defaultSeat.keyboardFocus = xdgSurface.surface
         }
-        onPopupCreated: (popup, xdgSurface) => roleFix.watch(xdgSurface)
+        onPopupCreated: (popup, xdgSurface) => {
+            roleFix.watch(xdgSurface)
+            console.warn("lumen: popup", popup.unconstrainedPosition.x,
+                         popup.unconstrainedPosition.y,
+                         "size", popup.windowGeometry.width + "x" + popup.windowGeometry.height)
+            xdgSurface.surface.hasContentChanged.connect(function () {
+                console.warn("lumen: popup content", xdgSurface.surface.hasContent)
+            })
+        }
     }
 }
