@@ -1059,3 +1059,58 @@ at all. The honest next steps, in order of cost:
 Until one of those happens, **audio, sensors and anything else behind the AoC are blocked for
 reasons outside the kernel**, and that should be said plainly in the roadmap rather than carried as
 a to-do that looks fixable.
+
+### 046 — Trusty was blocked by OUR module load order, not by the secure side (2026-10-17)
+
+**The bug.** `trusty-ipc.ko` must be loaded **before** `trusty-virtio.ko`. Our initrd loaded them
+the other way round, and that single ordering cost us Trusty IPC, GSA, the AoC, audio and sensors.
+
+**Why the order decides it.** `trusty-virtio`'s probe does two things in one breath
+(`trusty-virtio.c`): `trusty_parse_device_descr()` calls `register_virtio_device()` for each vdev,
+and then `trusty_virtio_start()` fires `SMC_SC_VIRTIO_START`. The descriptor those share is read by
+the TEE, and `trusty_virtio_set_status()` writes the virtio status byte straight into it.
+`register_virtio_device()` leaves that byte at `ACKNOWLEDGE` (1) and only goes on to `DRIVER_OK` if
+a driver is already registered on the virtio bus, because then `device_add()` probes
+**synchronously** inside registration. So:
+
+- tipc loaded first → probe runs inside registration → START sees `DRIVER_OK` → the TEE accepts.
+- tipc loaded after → START sees status **1** → the TEE refuses → the vdev never goes online.
+
+**Why stock never hits it.** `modules.load` really does list `trusty-virtio.ko` (288) before
+`trusty-ipc.ko` (289) — but Android never loads it in file order. Its modprobe resolves
+`modules.dep`, and `gsa.ko` sits at line **127** with deps `trusty-ipc.ko trusty-core.ko`, so tipc
+is loaded 161 modules earlier. Our loader walks `modules.load` in order (brute-force passes,
+DECISIONS 020), which reproduces the file order and breaks the handshake.
+
+**The fix.** `scripts/make-initrd.sh` preloads `trusty-core.ko` then `trusty-ipc.ko` before the
+pass loop.
+
+**Measured, same kernel, only the initrd changed (`fastboot boot`).** Before → after:
+
+| | before | after |
+|---|---|---|
+| probe vs START | `initializing done` 2.305s, `vring0` 2.315s | `vring0` 3.442088s, `initializing done` 3.443010s |
+| `trusty_ipc virtio0: is online` | never | **yes** |
+| `/dev/trusty-ipc-dev0` | absent | **present** (502,0) |
+| trusty IRQ (GICv3 13) | 0 on all 8 cores | **1** |
+| TEE log | `validate_descr:1158: unexpected status 1` | **no such line** |
+| GSA TrustZone channel | `TZ: failed (-2) to create chan` | **`TZ: com.android.trusty.gsa.hwmgr.tpu connected`** |
+| AoC | `GSA: Failed to start AOC: -5` | attaches: iommu group 4, sram+dram mapped, `sensor power is enabled` |
+| ALSA | nothing | `aoc_snd_card_probe` running, retrying `wait for aoc output ctrl` |
+
+**What this overturns.** DECISIONS 045 called `validate_descr: unexpected status 1` a red herring
+because `VIRTIO_START` returned 0 in the same boot. Both facts are true and the message was the
+smoking gun: the SMC returns success while the TEE rejects that vdev internally. 045 also tested the
+*inverse* of the fix — it deferred tipc so it would bind *later*, on the theory that an early bind
+dirtied the descriptor. The TEE wants `DRIVER_OK`, not a pristine 0, so deferral could only ever
+make it worse. `lumen.defer_tipc=1` is now the wrong direction and should be dropped.
+
+**And it settles the AVB question.** Nothing here is gated on verified boot. Audio and sensors do
+**not** need a custom AVB key or a relocked bootloader, so they stay in Stage 2 and the Stage 6
+relock experiment is not needed to unblock them.
+
+**Still open.** The AoC is attached but its firmware is still `revision = Offline`, so there is no
+sound card yet and the sensor hub is still down (`/sys/bus/iio/devices` holds only the two
+`s2mpg1x-odpm` power meters, as before). `aoc_alsa_dev_util: Unknown symbol aoc_online_state` shows
+the AoC stack suffers the same load-order disease, which argues for making the initrd loader
+dependency-ordered from `modules.dep` rather than brute-forcing passes.

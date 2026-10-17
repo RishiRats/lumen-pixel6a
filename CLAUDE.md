@@ -120,6 +120,13 @@ Create directories as stages need them — don't scaffold empty trees up front.
   screen (PAM) and the power key. See DECISIONS 030-033. Known broken: Firefox ignores touch and the
   keyboard, Settings is slow to appear (ModemManager activation timeout), pulseaudio crash-loops, and
   the GPU is still llvmpipe.
+- **2026-10-17:** Trusty IPC, GSA and the AoC were blocked by **our own module load order**, not by
+  the secure side: `trusty-ipc.ko` must load before `trusty-virtio.ko` or the TEE refuses the virtio
+  descriptor (DECISIONS 046). Fixed in `scripts/make-initrd.sh` and verified with `fastboot boot`,
+  so **boot_a still holds the old initrd** -- it needs a reflash to become permanent.
+  `/dev/trusty-ipc-dev0` now appears, GSA opens TrustZone channels and the AoC attaches. Audio and
+  sensors therefore do **not** need a custom AVB key or a relocked bootloader. Still open: the AoC
+  firmware stays `Offline`, so there is no sound card and no sensor hub yet.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1

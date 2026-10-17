@@ -231,6 +231,37 @@ new = """	LUMEN_CMDLINE=$(cat /proc/cmdline)
 		done
 		echo "$_o"
 	}
+	# Load trusty-ipc BEFORE trusty-virtio (DECISIONS 046).
+	#
+	# modules.load lists trusty-virtio.ko (288) before trusty-ipc.ko (289), but
+	# stock NEVER uses that order: Android's modprobe loads gsa.ko (line 127)
+	# first, and gsa.ko's deps are "trusty-ipc.ko trusty-core.ko", so tipc is in
+	# 161 modules earlier. Our in-order pass loop reproduces the file order, and
+	# that breaks the secure side:
+	#
+	#   trusty-virtio's probe calls register_virtio_device() and THEN
+	#   SMC_SC_VIRTIO_START. register_virtio_device() leaves the status byte of
+	#   the descriptor it shares with the TEE at ACKNOWLEDGE(1) unless a driver
+	#   is already registered on the virtio bus to probe it synchronously and
+	#   carry it to DRIVER_OK. The TEE validates that descriptor at START and
+	#   refuses status 1 ("validate_descr:1158: unexpected status 1"), so the
+	#   vdev never goes online: no GO_ONLINE, so trusty-ipc never creates
+	#   /dev/trusty-ipc-dev0, so GSA cannot open a TrustZone channel, so the AoC
+	#   never starts -- which is no audio AND no sensors (DECISIONS 044, 045).
+	#
+	# Loading trusty-ipc first makes its driver present at registration, so
+	# probe runs inside register_virtio_device() and START sees DRIVER_OK.
+	if [ -z "$LUMEN_DEFER_TIPC" ]; then
+		for _m in trusty-core.ko trusty-ipc.ko; do
+			_s="/lib/modules/$_m"
+			[ -f "/lumen-mods/$_m" ] && _s="/lumen-mods/$_m"
+			if insmod "$_s" $(lumen_mod_params "${_m%.ko}") 2>/dev/null; then
+				tell_kmsg "lumen: preloaded $_m"
+			else
+				tell_kmsg "lumen: preload $_m FAILED"
+			fi
+		done
+	fi
 	_pass=0
 	while [ "$_pass" -lt 12 ]; do
 		_pass=$((_pass + 1))

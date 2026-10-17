@@ -556,3 +556,60 @@ of GET_DESCR and START, and on any control message arriving), built with
 `tools/bazel build --config=bluejay --config=use_source_tree_aosp //private/google-modules/trusty:trusty`
 -- the plain `--config=bluejay` build fails because it tries to download GKI prebuilts from Google's
 internal server (501).
+
+## Trusty: it was our module order all along (2026-10-17, later)
+
+Full reasoning in DECISIONS 046. The chase, including the things that cost time:
+
+**Killed: the device tree.** The open question from the last session was whether our DT's trusty
+nodes differ from stock. They do not. The trusty node was extracted from the live kernel and from
+the stock `vendor_boot.img` (scan for `d00dfeed`, then `dtc -I dtb`): both are exactly
+
+    trusty { compatible = "android,trusty-smc-v1";
+             irq { compatible = "android,trusty-irq-v1"; ipi-range = <0x08 0x0f 0x08>; };
+             log { ... }; virtio { ... }; }
+
+There are no `interrupt-templates`/`interrupt-ranges` on either side, so their absence is normal.
+
+**A procfs trap.** `find /proc/device-tree -iname "*trusty*"` returns **nothing** even as root,
+while `grep -rl trusty /proc/device-tree/` finds `/proc/device-tree/trusty/compatible`. Do not
+conclude a DT node is missing from a `find` on procfs — it misses directories there. This nearly
+sent the session down a "the DT has no trusty node" path.
+
+**Killed: a missing /dev node.** `/proc/devices` has major 498 `trusty_ipc` and the class
+`/sys/class/trusty_ipc` exists, so it looked like the device might exist in sysfs with only the
+`/dev` node missing (a udev problem). It does not: the class directory is empty, and
+`trusty-ipc.c` creates the cdev from `create_cdev_node()`, which is called from `_go_online()`. No
+GO_ONLINE means no device node, by design.
+
+**`rmmod trusty_virtio` reboots the phone.** The plan was to test the ordering theory live, without
+a reboot: `trusty_virtio` has zero users, so unload it and reload it with `trusty_ipc` already
+registered. The `rmmod` took the phone down instead (it came back into Lumen by itself, nothing
+lost, and `/sys/fs/pstore` kept no record, so panic vs SoC reset is unknown). DECISIONS 044 already
+warned that unbind/re-probe panics; `rmmod` is the same wall. Test ordering changes with
+`fastboot boot`, not live.
+
+**`force_reload` on the AoC also reboots the phone.** With Trusty working, the AoC was attached but
+`revision = Offline`, so `echo 1 > /sys/devices/platform/19000000.aoc/force_reload` looked like the
+way to boot its firmware. The write blocks and the phone resets. Don't.
+
+**Getting to fastboot needs no buttons.** The handoff says the buttons are the only way in because
+Lumen has no adb. Not so:
+
+    sudo systemctl reboot --reboot-argument=bootloader
+
+lands the 6a in fastboot from a running Lumen — systemd passes the string to `reboot(2)`
+`RESTART2` and the gs101 reboot handler honours it. Verified twice this session.
+
+**How to rebuild just the initrd for a test boot.** The flashed `boot-lumen-real.img` is header v4
+with `kernel=17492930`, `ramdisk=6271277`, cmdline `loglevel=7 printk.devkmsg=on`. Note the v3/v4
+header puts `ramdisk_size` at offset **12** (offset 16 is `os_version`) — reading the wrong offset
+makes it look like the image has no ramdisk at all. To change only the initrd, reuse the running
+kernel verbatim:
+
+    # kernel = bytes [4096, 4096+kernel_size) of the flashed image
+    scripts/make-initrd.sh ~/lumen-work/initrd/initrd.img-touch-arm64 initrd-new.img
+    python3 ~/lumen-work/kernel-bluejay/tools/mkbootimg/mkbootimg.py --header_version 4 \
+        --kernel kernel.lz4 --ramdisk initrd-new.img \
+        --cmdline "loglevel=7 printk.devkmsg=on" --output boot-unstamped.img
+    scripts/kernel-bootimg.sh boot-unstamped.img ~/lumen-work/factory/stock-img/boot.img boot-new.img
