@@ -20,6 +20,11 @@ BUILTIN_NOW=(
     drivers/net/ppp/ppp_generic.ko drivers/net/ppp/pppox.ko
     drivers/net/slip/slhc.ko net/l2tp/l2tp_core.ko
 )
+# The reverse: modules the fragment newly turns on. The same curated list fails
+# the build if a produced .ko is not named in it.
+MODULE_NOW=(
+    drivers/bluetooth/hci_vhci.ko
+)
 
 # ---- host side: run the build in the container, then pack and stamp ----
 if [[ ! -d /work || ! -d /lumen ]]; then
@@ -43,6 +48,10 @@ if [[ "$FRAGMENT" == lumen_defconfig ]]; then
     for ko in "${BUILTIN_NOW[@]}"; do
         sed -i "\\#\"$ko\",#d" aosp/modules.bzl
     done
+    for ko in "${MODULE_NOW[@]}"; do
+        grep -q "\"$ko\"," aosp/modules.bzl \
+            || sed -i "s#\(^\s*\)\"drivers/bluetooth/hci_uart.ko\",#\1\"$ko\",\n\1\"drivers/bluetooth/hci_uart.ko\",#" aosp/modules.bzl
+    done
 fi
 
 # notrim: keep every export, so stock modules always find their symbols.
@@ -56,6 +65,13 @@ tools/bazel build \
 out="/work/out/$FRAGMENT"
 mkdir -p "$out"
 cp -f bazel-bin/aosp/kernel_aarch64/Image.lz4 bazel-bin/aosp/kernel_aarch64/Module.symvers "$out/"
+# Keep any module the fragment newly produces: it has to be shipped into the
+# initramfs (LUMEN_EXTRA_MODULES) or insmod'ed by hand, since the phone's
+# modules.load knows nothing about it.
+for ko in "${MODULE_NOW[@]}"; do
+    found=$(find bazel-bin/aosp/kernel_aarch64 -name "$(basename "$ko")" -print -quit 2>/dev/null || true)
+    [[ -n "$found" ]] && cp -f "$found" "$out/" && echo "kept $(basename "$ko")"
+done
 chmod u+w "$out"/*
 # Same layout as stock: boot image header v4, kernel only (the ramdisk and
 # modules come from vendor_boot).

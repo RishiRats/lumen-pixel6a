@@ -78,6 +78,16 @@ CONFIG_L2TP=y
 CONFIG_L2TP_V3=y
 CONFIG_L2TP_IP=y
 
+# Virtual HCI transport, so bluebinder can hand the Android Bluetooth HAL's HCI
+# traffic to BlueZ as a normal adapter. Without it /sys/class/bluetooth is empty
+# and the shell's Bluetooth toggle has nothing behind it (DECISIONS 053).
+#
+# =m, not =y: BT_HCIVHCI depends on BT, and the stock GKI has CONFIG_BT=m.
+# Forcing BT built-in would drop bluetooth.ko from the module set that the
+# phone's own btqca/hci_uart/btsdio/rfcomm modules expect. scripts/kernel-build.sh
+# adds this .ko to Kleaf's curated list (MODULE_NOW) so the build still matches.
+CONFIG_BT_HCIVHCI=m
+
 # hotplug events -> mdev in the initramfs (mer: path must default empty)
 CONFIG_UEVENT_HELPER=y
 CONFIG_UEVENT_HELPER_PATH=""

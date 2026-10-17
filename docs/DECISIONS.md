@@ -1416,3 +1416,94 @@ module (Qt, several packages), so it is left for a dedicated session.
 `iio-sensor-proxy.service` is **disabled** again: Droidian's drop-in replaces its ExecStart with
 `hadess-sensorfw-proxy`, which core-dumps without a working sensorfw backend, and there is no point
 having it fail on every boot. Re-enable it together with the newer sensorfw.
+
+### 053 — Bluetooth works: a vhci module, and a bluebinder that speaks AIDL (2026-10-17)
+
+`hci0` is up and scanning: `bluetoothctl scan le` finds real devices with RSSI, on the phone's own
+address `AC:3E:B1:16:B5:DC`. Four separate things were in the way.
+
+**1. No virtual HCI transport.** The GKI has `CONFIG_BT=m` but `CONFIG_BT_HCIVHCI` unset, so
+`/sys/class/bluetooth` was empty and there was nothing for a userspace bridge to write into.
+`kernel/lumen_defconfig` now sets `CONFIG_BT_HCIVHCI=m`. It must be `=m`, not `=y`: it depends on
+`BT`, and forcing `CONFIG_BT=y` would drop `bluetooth.ko` from the module set that the phone's own
+`btqca`/`hci_uart`/`btsdio`/`rfcomm` modules load against. The fragment's header said new `=m`
+modules fail the build because Kleaf's GKI module list is curated — true, so
+`scripts/kernel-build.sh` gained a `MODULE_NOW` array that *adds* the `.ko` to `aosp/modules.bzl`,
+the mirror image of the existing `BUILTIN_NOW` that removes entries, and keeps the built module.
+
+**No flash was needed.** `hci_vhci.ko` from today's build loads straight into the running kernel
+(same vermagic, `MODULE_SIG_FORCE` off, `TRIM_UNUSED_KSYMS` off), taking `bluetooth`'s user count
+from 14 to 15 and creating `/dev/vhci`. The rebuilt `boot.img` is in
+`~/lumen-work/out/lumen_defconfig/` if the config is ever wanted in the kernel proper.
+
+**2. Droidian's bluebinder is HIDL-only; this device is AIDL-only.** `bluebinder` 1.0.17 looks for
+`android.hardware.bluetooth@1.0::IBluetoothHci/default`. `lshal` lists **no** HIDL bluetooth
+interface at all; `service list` has AIDL `android.hardware.bluetooth.IBluetoothHci/default`. Same
+gap as sensors (052). Upstream `mer-hybris/bluebinder` HEAD has an AIDL path (PR #40), so it is a
+build, not a port — but it needs `GBINDER_STABILITY_VINTF`, which Droidian's libgbinder 1.1.33 does
+not have at all (no stability symbols, nothing in its headers). libgbinder 1.1.54 in turn needs a
+newer libglibutil (`gutil_cleanup.h`).
+
+Built libglibutil 1.0.83, libgbinder 1.1.54 (`make release LIBGLIBUTIL_PATH=...`) and bluebinder
+into **`/opt/lumen-bt`**, deliberately *not* over the system libraries: ofono's binder plugin and
+sensorfw link against the system libgbinder, and replacing it to fix Bluetooth would risk them for
+no reason. `LD_LIBRARY_PATH=/opt/lumen-bt/lib` in the unit keeps the new one private.
+
+**3. libgbinder was told the wrong Android version.** Droidian ships
+`/etc/gbinder.d/13-android-t.conf` with `ApiLevel=33`; this vendor image is Android 16. libgbinder
+picks its servicemanager protocol from that number, so every AIDL lookup failed with "Failed to
+connect to bluetooth binder service" until `99-lumen-android-16.conf` set `ApiLevel=36`. libgbinder
+1.1.54 understands up to `aidl6`. Nothing working today uses gbinder — ofono's and sensorfw's
+plugins are both non-functional — so raising it system-wide costs nothing and is simply correct.
+
+**4. The systemd unit predates AIDL, three ways.** Droidian's `bluebinder.service` runs
+`DevicePolicy=strict` allowing `/dev/hwbinder` but **not `/dev/binder`**, where the AIDL service
+lives ("Can't open /dev/binder: Operation not permitted"). Its
+`ExecStartPre=/usr/bin/waitforservice` core-dumps here (`linker_tls unregister_tls_module` CHECK
+failure under libhybris) and fails the unit even though the service it waited for is running. And
+its `ExecStartPost=bluebinder_post.sh` hangs, because the script's `getprop` cannot run under that
+device policy — leaving the unit "activating" forever while `hci0` was in fact already up. The
+drop-in clears both and allows `/dev/binder`.
+
+**Started with the radios, not at boot.** The Bluetooth HAL is an Android service inside the
+container, and the container must not start at boot (DECISIONS 025; `scripts/lumen-android.service`
+reboot-looped the phone when tried). So `bluebinder.service` is `PartOf=`/`After=`
+`lumen-android.service` and pulled in by it: Bluetooth arrives when "Start radios" is tapped.
+
+**Shell.** `m_bluetoothAvailable` was computed once in `probe()` at startup, so the toggle could
+never notice an adapter that appears minutes later. Moved into `refresh()`, next to the volume
+probe. Installed by `scripts/install-bluetooth.sh`.
+
+### 054 — The modem: one blocker dissolved, the real one named (2026-10-17)
+
+Re-examined with the container and Trusty working. `modem_state` still reads `OFFLINE`.
+
+**Dissolved: "no partition is exposed by name" (043 blocker 2).** `/dev/block/by-name` indeed does
+not exist, but **`/dev/disk/by-partlabel/` does**, courtesy of Debian's udev:
+`modem_a -> ../../sda12`, `modem_b -> ../../sda20`, plus `modem_userdata`. Whatever boots the CP can
+be pointed at the firmware, or the `by-name` links can simply be created from the partlabels for the
+active slot.
+
+**The real blocker, now precise: nothing on the device boots the CP, and stock does not either.**
+`/vendor/bin/cbd` (the CP boot daemon) and `/vendor/bin/shared_modem_platform` are both present and
+executable, but **no init service anywhere defines them**. Searched `/vendor/etc/init/`, and — by
+mounting the stock images read-only from their device-mapper nodes (`dynpart-system_a`,
+`dynpart-system_ext_a`, `product_a`) — stock's own `/system/etc/init/`, `system_ext`, `product` and
+the activated `/apex/*/etc/`. Nothing matches `cpboot`, `/vendor/bin/cbd` or
+`shared_modem_platform`. `/vendor/etc/init/hw/init.gs101.rc` mentions `cbd` only to create its log
+directory, and `/vendor/etc/init/init.shared_modem_platform_l.rc` is **0 bytes**. The only radio
+service defined anywhere is `ril-daemon` (`/vendor/bin/hw/rild_exynos`).
+
+So on this build the CP is started by something outside the images we have — most likely the
+bootloader or a component of the Android framework we do not run. Running `cbd` by hand printed only
+the libhybris linker warning and no usage text, so its arguments still have to be recovered (from
+the binary's strings, or from another Tensor device's init).
+
+**Plus the HAL gap, as everywhere else:** `rild_exynos` waits for
+`vendor.samsung_slsi.telephony.hardware.radioExternal` which nothing provides, and the radio
+interfaces that do exist are AIDL, while ofono's binder plugin is the HIDL-era one.
+
+**Decision: the modem stays its own project and is not Stage 2 work.** It needs the CP boot
+sequence recovered, the `by-name` links, and an AIDL radio client — three independent pieces, the
+first of which is not documented anywhere in the images on the phone. Audio, Bluetooth and sensors
+were all one-component fixes; this is not.

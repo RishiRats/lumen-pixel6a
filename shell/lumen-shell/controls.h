@@ -4,10 +4,11 @@
 //
 // Each control says whether it has a backend on this device as well as what
 // its state is: the owner's rule is that a control with nothing behind it is
-// shown disabled, never faked. On the 6a today that means Bluetooth (the
-// kernel has no CONFIG_BT_HCIVHCI, so there is no adapter), power profiles
+// shown disabled, never faked. On the 6a today that means power profiles
 // (power-profiles-daemon is not installed), night light (no gamma path while
-// the DQE is force-disabled) and rotation (no iio-sensor-proxy) are dark.
+// the DQE is force-disabled) and rotation (sensorfw speaks HIDL, the device is
+// AIDL -- DECISIONS 052) are dark. Bluetooth works once the radios are started
+// (DECISIONS 053).
 // Volume waited for the audio HAL and is now live (DECISIONS 049).
 //
 // State is read by polling small command-line tools rather than by holding
@@ -151,9 +152,9 @@ private:
         m_wifiAvailable      = !QStandardPaths::findExecutable(QStringLiteral("nmcli")).isEmpty();
         m_airplaneAvailable  = !QStandardPaths::findExecutable(QStringLiteral("rfkill")).isEmpty();
 
-        // No adapter means no Bluetooth, however willing bluetoothd is.
-        m_bluetoothAvailable = !QDir(QStringLiteral("/sys/class/bluetooth"))
-                                    .entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty();
+        // Bluetooth availability is re-checked in refresh(), not here: the adapter
+        // only exists once the container and bluebinder are up, which happens
+        // after the shell has started (DECISIONS 053).
 
         m_powerProfileAvailable =
             !QStandardPaths::findExecutable(QStringLiteral("powerprofilesctl")).isEmpty();
@@ -227,6 +228,12 @@ private:
                     m_powerProfile = out.trimmed();
             });
         }
+
+        // No adapter means no Bluetooth, however willing bluetoothd is. Checked
+        // here rather than in probe() because hci0 appears only when the radios
+        // are started, which is long after the shell came up (DECISIONS 053).
+        m_bluetoothAvailable = !QDir(QStringLiteral("/sys/class/bluetooth"))
+                                    .entryList(QDir::NoDotAndDotDot | QDir::AllEntries).isEmpty();
 
         // Volume. Deliberately NOT gated on a probe() flag like the others:
         // PulseAudio can appear or die long after the shell started, and whether
