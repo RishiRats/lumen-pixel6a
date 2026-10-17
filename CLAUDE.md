@@ -122,11 +122,10 @@ Create directories as stages need them — don't scaffold empty trees up front.
   the GPU is still llvmpipe.
 - **2026-10-17:** Trusty IPC, GSA and the AoC were blocked by **our own module load order**, not by
   the secure side: `trusty-ipc.ko` must load before `trusty-virtio.ko` or the TEE refuses the virtio
-  descriptor (DECISIONS 046). Fixed in `scripts/make-initrd.sh` and verified with `fastboot boot`,
-  so **boot_a still holds the old initrd** -- it needs a reflash to become permanent.
-  `/dev/trusty-ipc-dev0` now appears, GSA opens TrustZone channels and the AoC attaches. Audio and
-  sensors therefore do **not** need a custom AVB key or a relocked bootloader. **Flashed to `boot_a`
-  and verified on a clean boot.**
+  descriptor (DECISIONS 046). Fixed in `scripts/make-initrd.sh`, **flashed to `boot_a`** and verified
+  on a clean boot: `/dev/trusty-ipc-dev0` appears, the trusty IRQ fires, GSA opens TrustZone
+  channels and the AoC attaches. Audio and sensors therefore do **not** need a custom AVB key or a
+  relocked bootloader, and the Stage 6 relock experiment is not required to unblock them.
 - **2026-10-17 (later): Lumen has sound.** The AoC firmware is requested by `lumen-aoc.service`
   (`aoc_autoload_firmware` defaults off), and two patches to `pulseaudio-modules-droid` let the HAL
   open an output stream: the 6a's output ports offer `PCM_FLOAT` only, which the module could not
