@@ -1114,3 +1114,72 @@ sound card yet and the sensor hub is still down (`/sys/bus/iio/devices` holds on
 `s2mpg1x-odpm` power meters, as before). `aoc_alsa_dev_util: Unknown symbol aoc_online_state` shows
 the AoC stack suffers the same load-order disease, which argues for making the initrd loader
 dependency-ordered from `modules.dep` rather than brute-forcing passes.
+
+### 047 — The AoC runs and a sound card exists; what still stands between that and audible sound (2026-10-17)
+
+With DECISIONS 046 in place the AoC comes up and `/dev/snd` is populated. Getting there needs one
+more step, and audible sound needs more still. Recorded as `scripts/lumen-audio-up.sh`.
+
+**The firmware is never requested.** `aoc_core`'s `aoc_autoload_firmware` module parameter defaults
+to **false** and nothing on Lumen sets it, so `start_firmware_load()` is never called from probe.
+Writing a name to the driver's `firmware` sysfs attribute calls it directly:
+
+    echo aoc.bin > /sys/devices/platform/19000000.aoc/firmware
+
+This cannot be done from the initrd: `firmware_class.path=/vendor/firmware` and `/vendor` is not
+mounted at AoC probe time (10.2s, while the initrd is still loading modules). It belongs in a
+post-boot unit. Do **not** use the `force_reload` attribute instead — it reboots the phone.
+
+**The AoC really is healthy afterwards:** `revision` reports `HW Revision : 0x23212`, `services`
+lists **69** services with live Tx/Rx counters, `restart_count` and `coredump_count` are 0, and
+`com.google.usf` (the sensor hub) is exchanging thousands of messages. `FW Revision : 0x0` appears
+to be simply unpopulated, not a failure.
+
+**The speaker is on TDM_RX_0, not I2S_0_RX.** `/vendor/etc/audio_platform_configuration.xml` says
+`<cfg id="OUT_SPEAKER_BE_CFG" intf_name="TDM_RX_0" .../>`. Routing EP1 via `I2S_0_RX Mixer EP1`
+binds the AoC to `sink:1` and is silent; `TDM_0_RX Mixer EP1` binds to `sink:0` and prepares
+`dai TDM_0_RX`.
+
+**Writes must be small.** `aoc_audio_write()` fails outright when
+`aoc_ring_bytes_available_to_write() < count`, so a default 15360-byte period dies with EFAULT
+(`inconsistent write/read pointers, avail = 0`). `aplay --period-size=480 --buffer-size=1920`
+works. `speaker-test` ignores those flags and always fails — use `aplay`.
+
+**Two cs35l41 amps**, `spi13.0` and `spi13.1` (the `R ` controls are the second), are codecs of
+card 0, so their controls sit beside the AoC's. Their DSP firmware loads
+(`cs35l41-dsp1-spk-prot.wmfw`, 2 algorithms) and they `exit_hibernate` when a stream starts. Two
+non-obvious controls: **`Main AMP Enable Switch` is not the same as `AMP Enable` and defaults
+off**, and **`PCM Source` defaults to `DSP`**, routing through speaker protection whose
+`FIRMWARE_STATE` reads `0x00`; `ASP` bypasses it to the DAC. `AMP PCM Gain` is already at its max
+of 20.
+
+**Where it stands: a stream completes but nothing is audible.** With the route bound, both amps
+enabled and the DSP bypassed, `aplay` exits 0 and the AoC logs a clean stream start and stop. The
+owner heard nothing. Unexplained, and the next thing to chase. Note that
+`AoC Speaker Sink Channel Bitmap`, `PCM Playback Switch` and `PCM Playback Volume` start returning
+**EPERM** after PulseAudio has touched the card, so check them before concluding anything.
+
+**Why the UI says "no output device".** Two separate reasons:
+
+1. **PulseAudio's droid sink cannot open a stream.** The card loads and `adev_open` now
+   *succeeds* (`Opened hw audio device version 3.2`, the EINVAL of DECISIONS 044 is gone), but
+   `droid-sink.c: Failed to open output stream.` The module is built for **HAL API 3.1 / Android
+   11** against a 3.2 device, and the policy's `primary output` wants `AUDIO_FORMAT_PCM_FLOAT`.
+   This is the per-service HAL-client upgrade DECISIONS 018 anticipated. PA also needs
+   `config=/vendor/etc/audio_policy_configuration.xml` passed to `module-droid-card`, because it
+   only looks in `/odm/etc/` and `/vendor/etc/audio/`, and the file is at `/vendor/etc/`. With it,
+   the real mappings parse.
+2. **The UI's PulseAudio runs as root.** `lumen-shell` runs as **root** with
+   `XDG_RUNTIME_DIR=/run/user/0`, and `droidian` is uid **32011**. A PulseAudio started as
+   `droidian` is a different instance that Settings and the volume keys never see. Worth noting on
+   its own: the shell being root is a finding for `docs/SECURITY.md`, since the shell is the
+   compositor and the lock screen.
+
+**`module-alsa-sink` is not a shortcut, yet.** Loading it on the AoC card fails: PA composes
+`plug:hw:0,0` and alsa-lib rejects it ("Unknown PCM plug:hw:0,0"), and its mmap path gets
+`SNDRV_PCM_IOCTL_PREPARE failed (-22)`. Retry with `device_id=`, `mmap=0` and small
+`fragment_size`.
+
+**Sensors.** Still only `s2mpg1x-odpm` in `/sys/bus/iio/devices`. On Pixel the hub reaches
+userspace through the Android **sensors HAL** over the AoC's `acd-*` channels, not iio, so rotation
+is now userspace work rather than a kernel wall.
