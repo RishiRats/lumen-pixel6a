@@ -143,6 +143,13 @@ Create directories as stages need them — don't scaffold empty trees up front.
   now starts `gnome-calls` and `gsd-rfkill` itself. Known broken: every call leaves an unremovable
   card in Recents; a CP reboot breaks SIM init until the SIM is re-seated; mobile data returns
   `NotImplemented`; no cellular indicator or data toggle in the shell.
+- **2026-10-17 (late):** the shell is daily-driveable: status bar that fits beside the camera
+  (clock+battery left, cellular+Wi-Fi right), wallpaper from Settings' Appearance panel, Night/Rose/Day
+  pickers, double tap to sleep/wake, *Restart shell* in the power menu and a **Modem** tile that runs
+  `lumen-modem-restart` (RIL then ofono, never cbd). App settings now persist in
+  `/var/lib/lumen/app-config`, the theme in `/var/lib/lumen/theme`. Open: **ofonod crashes** inside
+  libgbinder's radio plugin and comes back without the SIM ("Querying PIN authentication state
+  failed") -- re-seating the SIM is the only cure found. DECISIONS 061.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1
