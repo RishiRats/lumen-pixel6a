@@ -1,24 +1,24 @@
 #!/usr/bin/env bash
-# Give PulseAudio a working output on the AoC card, after its droid card has settled.
-#
-# Ordering is the whole point (DECISIONS 047). module-droid-card's own sinks never
-# open on this device, and its initialisation RESETS the card's mixer -- which
-# unroutes EP1. Anything loaded from default.pa therefore runs too early: the route
-# is gone by the time module-alsa-sink calls snd_pcm_hw_params, which then fails
-# with EINVAL (SNDRV_PCM_IOCTL_PREPARE -22). So: start PA, let the droid card do its
-# reset, THEN route and load the sink.
+# Make sure PulseAudio is running where the UI can see it, with the HAL sink default.
 #
 # PulseAudio must run as root with XDG_RUNTIME_DIR=/run/user/0, because lumen-shell
-# runs as root and that is the only instance Settings and the volume keys can see
-# (droidian is uid 32011, a different runtime dir).
+# runs as root and that is the only instance Settings and the volume keys can reach
+# (droidian is uid 32011, a different runtime dir). DECISIONS 048.
+#
+# The routing and the amp bring-up are the audio HAL's job, not ours: once
+# module-droid-card can open an output stream it sets up the AoC path and boots the
+# cs35l41 amps' DSPs itself (halo_booted goes 0 -> 1). Nothing here should touch
+# mixer controls.
 set -euo pipefail
 
 export XDG_RUNTIME_DIR=/run/user/0 HOME=/root
-SINK=aoc_speaker
+SINK=sink.primary_output
 
 [[ -e /dev/snd/controlC0 ]] || { echo "no sound card; is lumen-aoc.service up?"; exit 0; }
 
-pulseaudio --start --exit-idle-time=-1 >/dev/null 2>&1 || true
+# PulseAudio itself is started by lumen-pulseaudio.service, which runs it in the
+# foreground: `pulseaudio --start` refuses outright when uid 0 ("not intended to
+# be run as root"), while running the daemon directly only warns.
 for _ in $(seq 1 30); do
 	pactl info >/dev/null 2>&1 && break
 	sleep 1
@@ -26,29 +26,11 @@ done
 pactl info >/dev/null 2>&1 || { echo "PulseAudio did not come up"; exit 1; }
 
 if pactl list sinks short 2>/dev/null | grep -q "$SINK"; then
-	echo "$SINK already present"
+	pactl set-default-sink "$SINK"
+	pactl set-sink-mute "$SINK" 0
+	echo "default sink: $SINK"
 else
-	# Route AFTER the droid card's reset.
-	set_ctl() { amixer -c0 cset name="$1" "$2" >/dev/null 2>&1 || true; }
-	set_ctl 'I2S_0_RX Mixer EP1' 0
-	set_ctl 'TDM_0_RX Mixer EP1' 1
-	set_ctl 'AMP Enable' 1
-	set_ctl 'Main AMP Enable Switch' 1
-	set_ctl 'R Main AMP Enable Switch' 1
-	set_ctl 'Digital PCM Volume' 100%
-	set_ctl 'R Digital PCM Volume' 100%
-
-	# device=aoc is an alias from /etc/asound.conf: PA turns hw:0,0 into
-	# "plug:hw:0,0", which alsa-lib cannot parse. mmap=0 because the AoC PCM's
-	# mmap path fails PREPARE. fragment_size=1920 because aoc_audio_write()
-	# rejects writes larger than its ring.
-	pactl load-module module-alsa-sink device=aoc "sink_name=$SINK" \
-		sink_properties=device.description=Speaker \
-		rate=48000 format=s16le channels=2 mmap=0 tsched=0 \
-		fragments=8 fragment_size=1920 >/dev/null
+	echo "WARNING: $SINK missing -- did module-droid-card open an output stream?"
+	pactl list sinks short || true
+	exit 1
 fi
-
-pactl set-default-sink "$SINK"
-pactl set-sink-mute "$SINK" 0
-pactl set-sink-volume "$SINK" 100%
-pactl list sinks short

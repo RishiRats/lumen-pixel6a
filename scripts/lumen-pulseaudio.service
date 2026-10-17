@@ -1,0 +1,21 @@
+[Unit]
+Description=PulseAudio for the Lumen shell
+# Runs as root on purpose: lumen-shell runs as root with XDG_RUNTIME_DIR=/run/user/0,
+# and that is the only PulseAudio instance Settings and the volume keys can reach
+# (droidian is uid 32011, a different runtime dir). DECISIONS 048.
+After=lumen-aoc.service
+Requires=lumen-aoc.service
+ConditionPathExists=/dev/snd/controlC0
+
+[Service]
+Type=simple
+Environment=XDG_RUNTIME_DIR=/run/user/0
+Environment=HOME=/root
+# Not --start: that refuses to run as uid 0. The daemon itself only warns.
+ExecStart=/usr/bin/pulseaudio --exit-idle-time=-1
+ExecStartPost=/usr/local/sbin/lumen-audio-sink
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

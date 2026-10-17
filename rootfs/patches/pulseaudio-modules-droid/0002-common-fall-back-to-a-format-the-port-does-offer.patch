@@ -1,0 +1,102 @@
+From 702da644731bbc9e8ef2cd904a62fd5ab0902543 Mon Sep 17 00:00:00 2001
+From: Rishi <rishi221002@gmail.com>
+Date: Sat, 17 Oct 2026 15:20:06 +0100
+Subject: [PATCH] common: fall back to a format the port does offer
+
+compatible_port() already falls back to whatever sample rate and channel
+count a port offers, but required an exact format match and otherwise gave
+up, which left devices unusable when no single requested format suits every
+port. On the Pixel 6a the primary output and deep buffer mix ports offer
+PCM_FLOAT only while the primary input offers PCM_16_BIT, so any one
+format= argument breaks one direction or the other.
+
+Try the requested format first, and on a second pass accept a format the
+port does advertise. Also record what stream_config_fill() settled on in
+output->sample_spec rather than what was asked for -- the input path
+already does this, and without it the sink advertises one format to
+PulseAudio while the HAL plays another.
+---
+ src/common/droid-util.c | 36 +++++++++++++++++++++++++++++++++---
+ 1 file changed, 33 insertions(+), 3 deletions(-)
+
+diff --git a/src/common/droid-util.c b/src/common/droid-util.c
+index 540827f..008bec3 100644
+--- a/src/common/droid-util.c
++++ b/src/common/droid-util.c
+@@ -1200,6 +1200,9 @@ static bool compatible_port(const dm_config_port *port,
+                             audio_channel_mask_t *compatible_channel_mask) {
+     const dm_config_profile *profile;
+     void *state;
++    pa_sample_format_t want_format = sample_spec->format;
++    pa_sample_format_t fallback_format = PA_SAMPLE_INVALID;
++    bool retried = false;
+ 
+     pa_assert(port);
+     pa_assert(port->port_type != DM_CONFIG_TYPE_MIX);
+@@ -1208,8 +1211,10 @@ static bool compatible_port(const dm_config_port *port,
+     pa_assert(compatible_channel_map);
+     pa_assert(compatible_channel_mask);
+ 
++retry:
+     *compatible_sample_spec = *sample_spec;
+     *compatible_channel_map = *channel_map;
++    compatible_sample_spec->format = want_format;
+ 
+     DM_LIST_FOREACH_DATA(profile, port->profiles, state) {
+         uint32_t format = 0;
+@@ -1220,8 +1225,13 @@ static bool compatible_port(const dm_config_port *port,
+         if (!pa_convert_format(profile->format, CONV_FROM_HAL, &format))
+             continue;
+ 
+-        if (sample_spec->format != (pa_sample_format_t) format)
++        if (want_format != (pa_sample_format_t) format) {
++            /* Remember a format the port does offer, in case none of its
++             * profiles offers the one that was asked for. */
++            if (fallback_format == PA_SAMPLE_INVALID)
++                fallback_format = format;
+             continue;
++        }
+ 
+         if (profile->sampling_rates[0] == 0) {
+             sample_rate_compatible = true;
+@@ -1308,6 +1318,22 @@ static bool compatible_port(const dm_config_port *port,
+         }
+     } /* DM_LIST_FOREACH_DATA */
+ 
++    /* No profile offers the requested format. Sample rate and channel count
++     * already fall back to whatever the port does offer, so treat the format
++     * the same way instead of failing: a port whose only profile is PCM_FLOAT
++     * -- the Pixel 6a's primary output and deep buffer -- would otherwise have
++     * no usable stream at all, while its primary input offers only
++     * PCM_16_BIT, so no single requested format suits both directions. */
++    if (!retried && fallback_format != PA_SAMPLE_INVALID) {
++        retried = true;
++        pa_log_info("%s port \"%s\" does not offer format %s, trying %s instead.",
++                    port->port_type == DM_CONFIG_TYPE_MIX_PORT ? "Mix" : "Device", port->name,
++                    pa_sample_format_to_string(want_format),
++                    pa_sample_format_to_string(fallback_format));
++        want_format = fallback_format;
++        goto retry;
++    }
++
+     return false;
+ }
+ 
+@@ -1525,8 +1551,12 @@ pa_droid_stream *pa_droid_open_output_stream(pa_droid_hw_module *module,
+ 
+     option_audio_cal(module, mix_port->flags);
+ 
+-    output->sample_spec = *spec;
+-    output->channel_map = *map;
++    /* What stream_config_fill() settled on, not what was asked for: the port
++     * may offer neither the requested format nor rate. The input path already
++     * does this (input->sample_spec = sample_spec), and without it the sink
++     * advertises one format to PulseAudio while the HAL plays another. */
++    output->sample_spec = sample_spec;
++    output->channel_map = channel_map;
+     stream->active_device_port = NULL;
+     stream->io_handle = module->stream_id;
+ 
+-- 
+2.56.0
+

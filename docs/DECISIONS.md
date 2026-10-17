@@ -1256,3 +1256,58 @@ droid card's initialisation — which resets the mixer and unroutes it, so anyth
 `default.pa` runs too early and fails `hw_params` — and then loads `module-alsa-sink` on the card.
 Settings and the volume keys see a "Speaker" sink instead of "audio unavailable". It will be silent
 until the HAL can open a stream, but the plumbing is in place and testable.
+
+### 049 — Lumen has audio: two patches to pulseaudio-modules-droid (2026-10-17)
+
+**The speaker works.** Confirmed on device by the owner ("phone is buzzing"). The fix was in the
+HAL client, exactly where DECISIONS 048 pointed, and needed two patches, kept as a rebasable series
+in `rootfs/patches/pulseaudio-modules-droid/` against upstream tag **14.2.103**
+(`github.com/mer-hybris/pulseaudio-modules-droid`, the version Droidian ships).
+
+**0001 — support `AUDIO_FORMAT_PCM_FLOAT`.** The string `PCM_FLOAT` appeared nowhere in the module.
+Two tables needed it: `conversion_table_format` so a PA float sample spec converts to a HAL format
+at all, and `string_conversion_table_format` so `format="AUDIO_FORMAT_PCM_FLOAT"` in the vendor
+policy XML is recognised while parsing profiles.
+
+**0002 — fall back to a format the port does offer.** With 0001 alone, passing
+`format=float32le` opened the sinks but broke the microphone: the 6a's output ports offer
+`PCM_FLOAT` only while `primary input` offers `PCM_16_BIT`, so no single `format=` argument suits
+both directions. `compatible_port()` already falls back to whatever sample *rate* and *channel
+count* a port offers but demanded an exact *format* match, so it now tries the requested format
+first and on a second pass accepts one the port advertises. The output path also had to record what
+was actually negotiated (`output->sample_spec = sample_spec`, as the input path already did) or the
+sink advertises one format to PulseAudio while the HAL plays another.
+
+Result, with no `format=` argument at all:
+
+    sink.primary_output    float32le 2ch 48000Hz   <- "does not offer format s16le, trying float32le"
+    sink.deep_buffer       float32le 2ch 48000Hz
+    source.primary_input   s16le 2ch 48000Hz       <- microphone still works
+
+**The HAL does the amp bring-up, as predicted.** Once it can open an output stream, the AoC path is
+routed by the HAL (`TDM_0_RX Mixer EP1` reads *off* while sound plays) and the cs35l41 DSPs finally
+boot: `halo_booted` goes 0 -> 1, which never happened in any hand-driven attempt. Every mixer
+control set by hand in DECISIONS 047 was unnecessary; `scripts/lumen-aoc-firmware` no longer touches
+them.
+
+**What is installed.** `lumen-aoc.service` requests the AoC firmware (still needed: the
+`aoc_autoload_firmware` parameter defaults off). `lumen-pulseaudio.service` runs PulseAudio as root
+with `XDG_RUNTIME_DIR=/run/user/0` — the only instance the root-running shell can reach — and its
+`ExecStartPost` sets `sink.primary_output` as default. `/etc/pulse/default.pa` passes
+`config=/vendor/etc/audio_policy_configuration.xml`, because the module only looks in `/odm/etc/`
+and `/vendor/etc/audio/` and the file is at `/vendor/etc/`. Volume control works
+(`set-sink-volume 70%` applies -9.29 dB).
+
+**Caveat to carry.** We build **upstream** 14.2.103, while Droidian ships its own fork of that
+version (`+git20240829212213.935726a`, not an upstream commit). Our module therefore lacks Droidian
+additions — `voice_virtual_stream` is gone, which had to be dropped from `default.pa` or the module
+fails to parse its arguments. That option concerns voice-call streams and the modem has never
+worked (DECISIONS 043), so nothing is lost today, but the patches should be rebased onto Droidian's
+fork before this is shipped, and an apt upgrade of `pulseaudio-modules-droid-modern` will overwrite
+our build. Originals are kept at `/var/backups/lumen-padroid-orig/`.
+
+**Still open:** the amps report `SPK_OUTPUT_POWER = 0` and `FIRMWARE_STATE = 0` even while playing
+audibly, and the amp DSP logs `Failed to parse legacy: -19` on its coefficient file, with no
+`R-cs35l41-dsp1-spk-prot.bin` on the vendor partition for the second amp. Sound works regardless,
+so this is now a quality question (speaker protection, calibration, maximum safe volume) rather
+than a blocker.

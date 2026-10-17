@@ -125,8 +125,17 @@ Create directories as stages need them — don't scaffold empty trees up front.
   descriptor (DECISIONS 046). Fixed in `scripts/make-initrd.sh` and verified with `fastboot boot`,
   so **boot_a still holds the old initrd** -- it needs a reflash to become permanent.
   `/dev/trusty-ipc-dev0` now appears, GSA opens TrustZone channels and the AoC attaches. Audio and
-  sensors therefore do **not** need a custom AVB key or a relocked bootloader. Still open: the AoC
-  firmware stays `Offline`, so there is no sound card and no sensor hub yet.
+  sensors therefore do **not** need a custom AVB key or a relocked bootloader. **Flashed to `boot_a`
+  and verified on a clean boot.**
+- **2026-10-17 (later): Lumen has sound.** The AoC firmware is requested by `lumen-aoc.service`
+  (`aoc_autoload_firmware` defaults off), and two patches to `pulseaudio-modules-droid` let the HAL
+  open an output stream: the 6a's output ports offer `PCM_FLOAT` only, which the module could not
+  express (DECISIONS 048, 049; series in `rootfs/patches/pulseaudio-modules-droid/`). The HAL then
+  does the amp bring-up itself -- it routes the AoC and boots both cs35l41 DSPs, which hand-set
+  mixer controls never achieved. Speaker and microphone both work, PulseAudio runs as root via
+  `lumen-pulseaudio.service` (the shell is root, so that is the only instance it can reach), and the
+  shell's volume control is live. Caveat: we build **upstream** 14.2.103 while Droidian ships a fork
+  of it, so an apt upgrade will overwrite our module; originals in `/var/backups/lumen-padroid-orig/`.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1

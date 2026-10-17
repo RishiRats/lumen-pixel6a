@@ -39,27 +39,8 @@ echo "AoC: $(tr '\n' ' ' < "$AOC/revision")"
 [[ -e /dev/snd/controlC0 ]] || { echo "WARNING: no sound card appeared"; exit 1; }
 echo "sound card present"
 
-# Route the speaker before anything opens the PCM.
-#
-# This is not cosmetic: until EP1 is routed to a backend, snd_pcm_hw_params on the
-# card fails with EINVAL, so both aplay ("Unable to install hw params") and
-# PulseAudio's module-alsa-sink ("SNDRV_PCM_IOCTL_PREPARE failed (-22)") refuse to
-# start. The speaker is on TDM_RX_0, not I2S_0_RX -- see
-# /vendor/etc/audio_platform_configuration.xml, OUT_SPEAKER_BE_CFG (DECISIONS 047).
-#
-# 'Main AMP Enable Switch' is a different control from 'AMP Enable' and defaults off.
-# Some AoC controls ('AoC Speaker Sink Channel Bitmap', 'PCM Playback Switch/Volume')
-# return EPERM depending on state, so none of these is allowed to be fatal.
-set_ctl() {
-	amixer -c0 cset name="$1" "$2" >/dev/null 2>&1 || echo "note: could not set '$1' (EPERM is expected for some)"
-}
-set_ctl 'I2S_0_RX Mixer EP1' 0
-set_ctl 'TDM_0_RX Mixer EP1' 1
-set_ctl 'AMP Enable' 1
-set_ctl 'Main AMP Enable Switch' 1
-set_ctl 'R Main AMP Enable Switch' 1
-set_ctl 'Digital PCM Volume' 100%
-set_ctl 'R Digital PCM Volume' 100%
-set_ctl 'PCM Playback Switch' 1
-set_ctl 'PCM Playback Volume' 100%
-echo "speaker routed: EP1 -> TDM_0_RX"
+# Routing is NOT done here: once module-droid-card can open an output stream the
+# audio HAL sets up the AoC path itself and boots the cs35l41 amps' DSPs
+# (halo_booted 0 -> 1), which is what actually produces sound. Setting mixer
+# controls by hand is unnecessary and misleading -- the HAL overrides them.
+# See DECISIONS 049 and scripts/lumen-audio-up.sh for the manual diagnostic path.

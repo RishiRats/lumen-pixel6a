@@ -7,8 +7,8 @@
 // shown disabled, never faked. On the 6a today that means Bluetooth (the
 // kernel has no CONFIG_BT_HCIVHCI, so there is no adapter), power profiles
 // (power-profiles-daemon is not installed), night light (no gamma path while
-// the DQE is force-disabled) and rotation (no iio-sensor-proxy) are dark, and
-// volume waits for the audio HAL (DECISIONS 031).
+// the DQE is force-disabled) and rotation (no iio-sensor-proxy) are dark.
+// Volume waited for the audio HAL and is now live (DECISIONS 049).
 //
 // State is read by polling small command-line tools rather than by holding
 // D-Bus proxies: the panel is open for seconds at a time, the tools are the
@@ -107,8 +107,9 @@ public:
         recheck();
     }
 
-    // There is no audio server answering yet; this is here so the OSD and the
-    // control panel have one place to call when there is (DECISIONS 031).
+    // One place for the OSD and the control panel to call. refresh() decides
+    // whether a server is answering; @DEFAULT_SINK@ is whatever
+    // lumen-pulseaudio.service made default (DECISIONS 049).
     Q_INVOKABLE void setVolume(int percent)
     {
         if (!m_volumeAvailable)
@@ -226,6 +227,50 @@ private:
                     m_powerProfile = out.trimmed();
             });
         }
+
+        // Volume. Deliberately NOT gated on a probe() flag like the others:
+        // PulseAudio can appear or die long after the shell started, and whether
+        // a server answers at all is exactly what decides availability. It now
+        // does answer -- see DECISIONS 049 for the two HAL-client patches that
+        // got the speaker working.
+        //
+        // pactl in PulseAudio 14.2 has no `get-sink-volume`, so read the default
+        // sink's name from `info` and then its level out of `list sinks`; taking
+        // the first Volume: line would be wrong, as the null SCO sink is listed
+        // alongside the real ones.
+        capture("pactl", {"info"}, [this](const QString &out) {
+            QString sink;
+            const auto lines = out.split(QLatin1Char('\n'));
+            for (const QString &line : lines) {
+                if (line.startsWith(QStringLiteral("Default Sink:")))
+                    sink = line.section(QLatin1Char(':'), 1).trimmed();
+            }
+
+            m_volumeAvailable = !sink.isEmpty();
+            if (!m_volumeAvailable)
+                return;
+
+            capture("pactl", {"list", "sinks"}, [this, sink](const QString &sinks) {
+                bool inSink = false;
+                const auto rows = sinks.split(QLatin1Char('\n'));
+                for (const QString &row : rows) {
+                    const QString t = row.trimmed();
+                    if (t.startsWith(QStringLiteral("Name:"))) {
+                        inSink = t.section(QLatin1Char(':'), 1).trimmed() == sink;
+                    } else if (inSink && t.startsWith(QStringLiteral("Volume:"))) {
+                        const int pc = t.indexOf(QLatin1Char('%'));
+                        if (pc > 0) {
+                            int start = pc;
+                            while (start > 0 && t.at(start - 1).isDigit())
+                                --start;
+                            if (start < pc)
+                                m_volume = t.mid(start, pc - start).toInt();
+                        }
+                        return;
+                    }
+                }
+            });
+        });
 
         emit changed();
     }

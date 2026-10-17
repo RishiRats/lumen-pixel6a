@@ -1,0 +1,45 @@
+From 50112514eb10f9c1a83a334c60480a95d62cd89b Mon Sep 17 00:00:00 2001
+From: Rishi <rishi221002@gmail.com>
+Date: Sat, 17 Oct 2026 15:06:18 +0100
+Subject: [PATCH] common: support AUDIO_FORMAT_PCM_FLOAT
+
+The Pixel 6a (bluejay) offers PCM_FLOAT and nothing else on its primary
+output, deep buffer and mmap_no_irq_out mix ports, so every
+open_output_stream() is refused and the device has no usable sink:
+
+    W: droid-util.c: Sample spec format 5 not supported.
+    E: droid-sink.c: Failed to open output stream.
+
+PCM_FLOAT appeared nowhere in the module. Two tables need it: the numeric
+one so a PA float sample spec can be converted to a HAL format at all, and
+the string one so format="AUDIO_FORMAT_PCM_FLOAT" in the vendor's
+audio_policy_configuration.xml is recognised while parsing profiles.
+---
+ src/common/droid-util-audio.h | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/common/droid-util-audio.h b/src/common/droid-util-audio.h
+index 88322c3..e5a6914 100644
+--- a/src/common/droid-util-audio.h
++++ b/src/common/droid-util-audio.h
+@@ -91,7 +91,8 @@ uint32_t conversion_table_format[][2] = {
+     { PA_SAMPLE_S16LE,          AUDIO_FORMAT_PCM_16_BIT             },
+     { PA_SAMPLE_S24_32LE,       AUDIO_FORMAT_PCM_8_24_BIT           },
+     { PA_SAMPLE_S24LE,          AUDIO_FORMAT_PCM_24_BIT_PACKED      },
+-    { PA_SAMPLE_S32LE,          AUDIO_FORMAT_PCM_32_BIT             }
++    { PA_SAMPLE_S32LE,          AUDIO_FORMAT_PCM_32_BIT             },
++    { PA_SAMPLE_FLOAT32LE,      AUDIO_FORMAT_PCM_FLOAT              }
+ };
+ 
+ uint32_t conversion_table_default_audio_source[][2] = {
+@@ -426,6 +427,7 @@ struct string_conversion string_conversion_table_format[] = {
+     STRING_ENTRY( AUDIO_FORMAT_PCM_32_BIT                           ),
+     STRING_ENTRY( AUDIO_FORMAT_PCM_8_24_BIT                         ),
+     STRING_ENTRY( AUDIO_FORMAT_PCM_24_BIT_PACKED                    ),
++    STRING_ENTRY( AUDIO_FORMAT_PCM_FLOAT                            ),
+ 
+     { 0, NULL }
+ };
+-- 
+2.56.0
+
