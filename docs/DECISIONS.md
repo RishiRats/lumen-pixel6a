@@ -917,3 +917,36 @@ body -- and cannot be expanded.
 **Still missing:** rate limiting. A wrong PIN currently costs nothing, which is recorded in
 `docs/SECURITY.md` as a known weakness; it belongs in `Authenticator` rather than QML so it cannot
 be skipped by driving the compositor.
+
+### 043 — The modem: what is actually missing (2026-10-17)
+
+**Finding.** Stage 2's exit test assumes calls, SMS and mobile data work. They have never been
+tried, and now that they have, the modem does not come up. The pieces that exist:
+
+- The kernel's Samsung modem interface (`cpif`) is loaded and its nodes are there:
+  `/dev/umts_boot0`, `umts_ipc0`, `umts_rfs0`, `umts_dm0` and the rest.
+- The Exynos RIL binary is on the vendor partition (`/vendor/bin/hw/rild_exynos`, init service
+  `ril-daemon`) and **starts** once the Android container is running
+  (`setprop ctl.start ril-daemon`).
+- ofono and its binder plugin are installed on the Debian side.
+
+What is missing, in the order it blocks:
+
+1. **The modem is never booted.** `/sys/devices/platform/cpif/modem_state` reads `OFFLINE`.
+   `/vendor/bin/cbd` (the CP boot daemon) and `/vendor/bin/shared_modem_platform` are both on the
+   partition, but **no init service is defined for either** -- the container's init knows 99
+   services and none of them boots the modem, even though `init.shared_modem_platform_l.rc` is
+   parsed at startup.
+2. **No partition is exposed by name.** `/dev/block/by-name` and
+   `/dev/block/platform/*/by-name` are empty on the host, so a loader that wants to read modem
+   firmware by partition name has nothing to open.
+3. **A Samsung HAL the RIL waits for is not installed.** `rild_exynos` loops on
+   `vendor.samsung_slsi.telephony.hardware.radioExternal@1.0::IOemSlsiRadioExternal/rilExternal`,
+   which hwservicemanager cannot start as a lazy service because nothing provides it.
+4. Only then would `android.hardware.radio` appear for ofono's binder plugin to bind to: `lshal`
+   currently lists **zero** radio interfaces.
+
+**Decision.** This is a port, not a fix, and it is the real risk in Stage 2 -- a phone that cannot
+call is not "a usable phone" whatever else works. It goes on the roadmap as its own piece of work,
+starting from (1), since the modem being offline makes everything after it moot. Audio and sensors
+are worked first because their failures are better understood and they are needed for a call anyway.

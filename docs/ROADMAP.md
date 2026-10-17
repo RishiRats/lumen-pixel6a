@@ -32,6 +32,16 @@ got us there: multi-pass vendor-module loading in the initrd, and placing the An
 - Wi-Fi, mobile data, calls, SMS, audio (speaker, earpiece, mic).
 - Suspend/resume and battery reporting.
 
+**Where this actually stands (2026-10-17).** Display, touch, brightness, Wi-Fi and battery
+reporting work; the shell is the session and survives a reboot. Still open, worst first:
+1. **Modem** — `modem_state` is `OFFLINE` and nothing boots it; see DECISIONS 043 for the four
+   things missing. Until this moves, calls, SMS and mobile data are all blocked.
+2. **Audio** — the HAL loads but `adev_open` returns EINVAL (the AoC service is not serving).
+   Needed for a call as much as for music.
+3. **Sensors** — the bridge fails `request_sensor`, so there is no rotation.
+4. **Bluetooth** — the kernel needs `CONFIG_BT_HCIVHCI`; no adapter exists without it.
+5. **Suspend/resume** — never verified.
+
 **Exit:** can make a call, send an SMS, browse on Wi-Fi and mobile data; phone survives overnight suspend.
 
 ## Stage 3 — Security baseline
