@@ -1376,3 +1376,43 @@ quality by the rebase; what it buys is parity with the distribution.
 go silent again with no obvious cause. `rootfs/patches/pulseaudio-modules-droid/README.md` records
 the pinned base, the build recipe, the six files to install, and the microphone-loopback method for
 checking the result.
+
+### 052 — Sensors are blocked by the same kind of gap as audio: sensorfw speaks HIDL, the device is AIDL (2026-10-17)
+
+With the AoC running (046, 047) its sensor hub is alive — `com.google.usf` shows thousands of
+messages in `/sys/devices/platform/19000000.aoc/services` — and the Android sensors HAL runs inside
+the container (`/vendor/bin/hw/android.hardware.sensors-service.multihal`,
+`init.svc.vendor.sensors-hal-multihal: running`). Everything needed on the Debian side is already
+installed: `sensorfwd` with its hybris plugins, and `hadess-sensorfw-proxy`, which serves the
+`net.hadess.SensorProxy` name that the shell's rotation control probes for.
+
+**It still does not work, and the reason is a HAL-client version gap.** `sensorfwd` starts, loads
+every plugin, and then repeats:
+
+    Could not find remote object for sensor service. Trying to reconnect
+
+`libhybrissensorfw-qt6.so` (via libgbinder) looks only for the **HIDL** HAL:
+
+    android.hardware.sensors@1.0::ISensors/default
+    android.hardware.sensors@2.0::ISensors/default
+    android.hardware.sensors@2.1::ISensors/default
+
+This device publishes sensors only as **AIDL**: `service list` shows
+`android.hardware.sensors.ISensors/default`, and `lshal` lists no HIDL `ISensors` at all (only
+`android.frameworks.sensorservice@1.0::ISensorManager`, which is the framework's manager, not the
+HAL). Android 16 dropped the HIDL sensors interface, so there is nothing for sensorfw to bind to.
+
+Downstream, `hadess-sensorfw-proxy` fails to create every backend ("Could not create sensorfw
+backend") and then segfaults, so `net.hadess.SensorProxy` never appears and the shell correctly
+shows rotation as unavailable.
+
+**Decision: upgrade sensorfw rather than write anything.** Upstream `sailfishos/sensorfw` already
+carries `core/hybrisbackend_binder_aidl.cpp`; Droidian ships 0.14.8
+(`+git20250414130959.feafda8`), whose library references only the HIDL names. So this is the same
+shape of fix as the audio one (DECISIONS 048-051) — build a HAL client that matches the device's
+HAL generation — and it is a package build, not new code. It is a bigger build than the PulseAudio
+module (Qt, several packages), so it is left for a dedicated session.
+
+`iio-sensor-proxy.service` is **disabled** again: Droidian's drop-in replaces its ExecStart with
+`hadess-sensorfw-proxy`, which core-dumps without a working sensorfw backend, and there is no point
+having it fail on every boot. Re-enable it together with the newer sensorfw.
