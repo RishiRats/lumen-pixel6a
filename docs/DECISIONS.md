@@ -1573,3 +1573,56 @@ link down (it hung their SoC), and every modem power-off costs one recovered UFS
 
 **So the modem is now one component away rather than three.** The CP boot sequence and the by-name
 problem are both solved; what remains is a SIT client, and one exists to port rather than invent.
+
+### 056 — The RIL starts, and stops on a missing audio-extension service (2026-10-17)
+
+With the CP online (055), the next link is the RIL. It now runs real vendor code, and stops at a
+precise, named place.
+
+**`rild_exynos` needs `-l <ril impl library>`, and the right one is `libsitril.so`.** Its usage
+string is `Usage: %s -l <ril impl library> [-- <args for impl library>]`, and the vendor's own
+service definition (`/vendor/etc/init/rild_exynos.rc`) passes **no** `-l` at all — which is why
+`ctl.start ril-daemon` produced a process that exited instantly. Starting it by hand with
+`-l libril_sitril.so` (the obvious guess, and the only `*ril*` library rild itself links) fails too:
+
+    RIL_Init not defined or exported in /vendor/lib64/libril_sitril.so
+
+That message is invisible in logcat; it was recovered by stracing rild's writes to `/dev/socket/logdw`.
+Of the vendor's RIL libraries, only two export `RIL_Init`: `libreference-ril.so` (the AOSP stub) and
+**`/vendor/lib64/libsitril.so`**, which is this device's real Samsung IPC Telephony RIL.
+
+**With that, the RIL genuinely initialises:**
+
+    rild_exynos: RilAudioClientImpl NotifyNetworkInfoToAudioService()
+    rild_exynos: RilAudioClientImpl CheckAudioService() Start to check HIDL audio ext.
+    rild_exynos: RilAudioClientImpl NotifyNetworkInfoToAudioService() sending rat: 0, band: 0, inCsCall: 0, inImsCall: 0
+
+**And then it dies, about five seconds in, every time, on that audio check.** The service it waits
+for is Google's Whitechapel audio extension — `vendor.google.whitechapel.audio.audioext@4.0.so`
+(HIDL) and `vendor.google.whitechapel.audio.extension-V7-ndk.so` (AIDL) are both linked by
+`libsitril.so`. On stock that interface is served by the Android **audio HAL service**
+(`android.hardware.audio@7.1::IDevicesFactory/default`, declared in
+`/vendor/etc/vintf/manifest.xml`). Lumen does not run it: PulseAudio loads the audio HAL
+**in-process** through libhybris, which is precisely why audio works at all (048-051). So the two
+things collide — the design that gave us sound is the reason the RIL cannot finish starting.
+
+Running it as uid `radio` with the rc's groups behaves identically, `/dev/socket/rild` is never
+created, and nothing ever opens `/dev/umts_ipc0`, so the RIL dies before its IPC comes up.
+
+**One correction to DECISIONS 043.** The `vendor.samsung_slsi...radioExternal` lazy-HAL failures
+that 043 read as rild's blocker are not rild's at all: the processes waiting for it are
+`/vendor/bin/bipchmgr` and `/vendor/bin/hw/gpsd` (assisted GPS). rild never asks for it. Also, all
+eleven HIDL `android.hardware.radio@1.x` / `radio.config` / `radio.deprecated` libraries **are**
+present in `/vendor/lib64`; the ENOENTs for them under `/android/system/lib64` and `/odm/lib64` in
+an strace are just the linker walking its namespace list.
+
+**Next step, and it is bounded.** Give rild something that answers the audio extension. It only
+pushes network state at it (`NotifyNetworkInfoToAudioService` with rat/band/inCsCall/inImsCall), so
+a small gbinder-based stub registering that interface is the cheap experiment, and we now have a
+newer libgbinder built for exactly this kind of job (053). The alternative — running the real
+`android.hardware.audio@7.1` service in the container — would contend with PulseAudio for the same
+HAL and risks the working audio, so it is the fallback, not the first try.
+
+After that the chain is: rild up → it registers radio interfaces → ofono binds them. ofono's binder
+plugin is HIDL-era while this image is AIDL (052, 053), so expect that gap next, with
+`libgbinder-radio` 1.5.4 already installed as the likely place to look.
