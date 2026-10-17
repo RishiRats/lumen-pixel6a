@@ -1,0 +1,16 @@
+[Unit]
+Description=Lumen: start the radios after boot (guarded against a reboot loop)
+Documentation=file:///usr/local/sbin/lumen-radios-autostart
+After=lumen-shell.service
+Wants=lumen-shell.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+# Let the shell have the display first; the container start is heavy.
+ExecStartPre=/bin/sleep 20
+ExecStart=/usr/local/sbin/lumen-radios-autostart
+TimeoutStartSec=400
+
+[Install]
+WantedBy=multi-user.target

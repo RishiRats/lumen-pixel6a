@@ -1899,3 +1899,42 @@ no `NetworkRegistration`, no signal, no calls. The script puts the RIL back firs
 of it, and deliberately never runs `cbd`, because rebooting a live CP is the one thing known to make
 this worse (059). On the crash of 2026-10-17 even that was not enough — the SIM needed re-seating —
 so the tile is a first thing to try, not a cure. **The crash itself is the bug worth chasing next.**
+
+### 062 — Everything died at once because /apex was bound before the container, not after (2026-10-18)
+
+After a reboot the phone had no sound, no Bluetooth and no modem. One cause for
+all three: `/apex` is a symlink to `/android/apex`, and the container mounts a
+fresh tmpfs there when it starts. `lumen-android-prepare` binds the extracted
+bionic and ICU apex payloads into `/apex` **before** `lxc-start`, so the binds
+either fail outright ("mkdir: cannot create directory
+'/apex/com.android.runtime': Read-only file system" — `/android` is still the
+read-only system image) or are hidden under the container's tmpfs seconds later.
+
+`/system/bin/linker64` is a symlink into `/apex/com.android.runtime/bin`, so
+with the bind missing **no Android binary can execute at all**: cbd fails with
+the thoroughly unhelpful `cannot execute: required file not found`, and with it
+the modem; PulseAudio's droid card and bluebinder are in the same boat. Three
+subsystems, one dangling symlink.
+
+Fixes, all installed: `scripts/lumen-android-apex.sh` re-does just the two bind
+mounts and is called from `lumen-android.service` as an `ExecStartPost` after
+the container is up; `lumen-modem-up.sh` checks for an executable `linker64`
+and calls it rather than failing; and `scripts/lumen-radios-autostart.sh` now
+starts the whole thing 20 s after the shell, so the phone comes up with its
+radios without anyone tapping anything. That autostart is guarded: it writes a
+marker before starting and clears it only after the phone has survived two
+minutes, so a start that reboots the phone (DECISIONS 025) costs the radios on
+the next boot, never a reboot loop.
+
+**Also learned, the hard way: the RIL takes about two and a half minutes to
+register its radio HAL.** ofono logs "[gbinder-radio] Connected to
+android.hardware.radio@1.2::IRadio/slot1" at that point and not before, and
+`NetworkRegistration` only exists afterwards. Three times tonight that
+connection arrived and a restart of ofono ten seconds later threw it away. The
+"Querying PIN authentication state failed" line appears on healthy boots too —
+it is not the failure, it is just noise. **Start the stack once and leave it
+alone for five minutes before concluding anything.**
+
+With that done, and the SIM hot-inserted, the phone registered on UMTS at 84%
+signal, Bluetooth came back (`hci0`) once `hci_vhci` was loaded and bluebinder
+restarted, and PulseAudio's droid card reappeared after a restart.

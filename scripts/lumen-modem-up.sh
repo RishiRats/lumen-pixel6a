@@ -35,6 +35,17 @@ die() { echo "error: $*" >&2; exit 1; }
 [[ -e /dev/umts_boot0 ]] || die "no /dev/umts_boot0: is the cpif driver loaded?"
 [[ -x /vendor/bin/cbd ]] || die "/vendor/bin/cbd not found: is /vendor mounted?"
 
+# cbd, rfsd and rild are Android binaries: their interpreter is
+# /system/bin/linker64, which is a symlink into /apex/com.android.runtime. The
+# container mounts a tmpfs over /apex when it starts, so that bind has to be
+# re-made afterwards or every one of them fails with the unhelpful
+# "cannot execute: required file not found" (DECISIONS 062). Self-heal rather
+# than fail: this is the single most common reason the modem does not come up.
+if [[ ! -x /apex/com.android.runtime/bin/linker64 ]]; then
+	echo "bionic is not bound at /apex; rebinding it"
+	/usr/local/sbin/lumen-android-apex || die "no linker64: Android binaries cannot run"
+fi
+
 # 1. by-name links, which cbd's -P needs
 mkdir -p /dev/block/by-name
 for l in /dev/disk/by-partlabel/*; do

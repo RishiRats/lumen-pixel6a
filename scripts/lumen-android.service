@@ -41,6 +41,11 @@ ExecStartPre=/bin/sleep 8
 ExecStart=/usr/local/sbin/lumen-android-prepare
 ExecStart=/usr/bin/lxc-start -n android -d
 ExecStartPost=/bin/sleep 12
+# The container mounts its own tmpfs over /android/apex, which is what /apex
+# points at -- so the bionic and ICU binds have to be made again now that it is
+# up, or /system/bin/linker64 dangles and no Android binary can execute at all
+# (DECISIONS 062). Audio, Bluetooth and the modem all die together without it.
+ExecStartPost=/usr/local/sbin/lumen-android-apex
 # Tell the bootloader this boot was good (idempotent; needs the container).
 ExecStartPost=-/usr/bin/lxc-attach -n android -- /system/bin/bootctl mark-boot-successful
 

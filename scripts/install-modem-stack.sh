@@ -62,6 +62,8 @@ install -m755 "$(dirname "$0")/lumen-modem-up.sh" /usr/local/sbin/lumen-modem-up
 # The recovery the control panel's Modem tile calls when ofono has crashed and
 # come back without the SIM (DECISIONS 061).
 install -m755 "$(dirname "$0")/lumen-modem-restart.sh" /usr/local/sbin/lumen-modem-restart
+# cbd and rild cannot execute without this (DECISIONS 062).
+install -m755 "$(dirname "$0")/lumen-android-apex.sh" /usr/local/sbin/lumen-android-apex
 install -m644 "$(dirname "$0")/lumen-modem.service" /etc/systemd/system/lumen-modem.service
 install -d /etc/systemd/system/lumen-android.service.d
 cat > /etc/systemd/system/lumen-android.service.d/20-modem.conf <<'CONF'
