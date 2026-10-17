@@ -43,6 +43,11 @@ public:
         m_env.insert("QT_QPA_PLATFORM", "wayland");
         m_env.remove("DISPLAY"); // no silent fallback to XWayland on the host
         m_env.insert("GTK_A11Y", "none"); // no a11y bus on the private session
+        // Dark by default, apps and portals alike. libadwaita apps follow
+        // color-scheme from the keyfile below, but the portal's file chooser
+        // (plain GTK3, started off the session bus) does not read it and came
+        // up blazing white inside a dark shell.
+        m_env.insert("GTK_THEME", "Adwaita:dark");
 
         // Apps need a desktop identity. gnome-control-center exits with
         // "only supported under GNOME and Unity" if XDG_CURRENT_DESKTOP does
