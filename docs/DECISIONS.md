@@ -1183,3 +1183,26 @@ owner heard nothing. Unexplained, and the next thing to chase. Note that
 **Sensors.** Still only `s2mpg1x-odpm` in `/sys/bus/iio/devices`. On Pixel the hub reaches
 userspace through the Android **sensors HAL** over the AoC's `acd-*` channels, not iio, so rotation
 is now userspace work rather than a kernel wall.
+
+**Addendum, measured during playback (2026-10-17).** Sampled while a 10 s full-scale square wave
+was streaming, `aplay` exiting 0:
+
+    cs35l41 spi13.0/spi13.1: main amp event 2      <- POST_PMU, both amps powered UP
+    DSP1 Protection 400a4 HALO_HEARTBEAT = 0x8e2a  <- protection DSP alive and ticking
+    DSP1 Protection 400a4 HALO_STATE     = 0x02
+    DSP1 Protection 400a4 FIRMWARE_STATE = 0x00    <- firmware not configured
+    DSP1 Protection cd SPK_OUTPUT_POWER  = 0x00    <- amp reports NO acoustic output
+    Speaker Open / Short Status          = 1
+
+So the digital side is complete — AoC consuming, TDM backend prepared, both amps powered and their
+DSPs running — and the amp still produces no output power. `FIRMWARE_STATE = 0` with
+`SPK_OUTPUT_POWER = 0` is what an unconfigured/uncalibrated speaker-protection firmware looks like;
+on Pixel the calibration and the amp's enable sequence are applied by the **audio HAL**, not by
+mixer controls. Bypassing the DSP (`PCM Source = ASP`) is silent too.
+
+**Conclusion: stop hand-driving the 476 mixer controls.** The remaining work is to make the audio
+HAL do the bring-up, i.e. the per-service HAL-client upgrade of DECISIONS 018 — get
+`pulseaudio-modules-droid` built against this device's HAL 3.2 (it is currently API 3.1 /
+Android 11) so `droid-sink` can open a stream, or run the vendor audio HAL service in the container
+and bridge to it. That also fixes the UI, which reports "no output device" because PulseAudio has
+no real sink.
