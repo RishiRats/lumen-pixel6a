@@ -1938,3 +1938,22 @@ alone for five minutes before concluding anything.**
 With that done, and the SIM hot-inserted, the phone registered on UMTS at 84%
 signal, Bluetooth came back (`hci0`) once `hci_vhci` was loaded and bluebinder
 restarted, and PulseAudio's droid card reappeared after a restart.
+
+**Verified on a clean boot (2026-10-18 00:48).** Nothing was tapped: the
+autostart ran 20 s after the shell, the apex binds were made after the
+container, `linker64` was executable, cbd booted the CP, and ofono registered
+on **LTE** as "48" (MCC 272 / MNC 05) about three minutes in. Audio's droid
+card was there, and Bluetooth needed `hci_vhci` plus a bluebinder restart --
+`/etc/modules-load.d` lists the module but systemd-modules-load runs before our
+module tree is usable, so the autostart now does the `modprobe` itself and
+revives bluebinder if `hci0` is still missing.
+
+**Don't force the bearer.** Setting `TechnologyPreference` to `lte` and cycling
+the radio took a working registration to `unregistered` and it did not come
+back for half an hour -- `Scan` then timed out, which is the RIL having given
+up rather than the network being absent. Leaving the preference at `any` gives
+LTE on this network anyway. And 5G is not reachable at all for now: ofono lists
+`AvailableTechnologies: gsm, umts, lte` because the plugin is connected to
+`android.hardware.radio@1.2::IRadio`, a HIDL interface that predates NR. 5G
+would mean getting the plugin onto the AIDL radio interface -- the same
+HIDL-vs-AIDL shape as everything else in this project.

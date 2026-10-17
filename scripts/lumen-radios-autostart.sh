@@ -26,12 +26,26 @@ if [[ -e $MARK ]]; then
 fi
 
 date -Is > "$MARK"
+
+# The virtual HCI the Bluetooth HAL proxy talks through. It is listed in
+# /etc/modules-load.d, but systemd-modules-load runs before our module tree is
+# usable, so it is not loaded by the time bluebinder starts and bluebinder dies
+# with "code: 19 (No such device)" -- no hci0, no Bluetooth (DECISIONS 062).
+modprobe hci_vhci 2>/dev/null || say "WARNING: hci_vhci did not load"
+
 say "starting the Android container"
 systemctl start lumen-android.service || say "WARNING: the container did not start"
 
 # PulseAudio loads the droid HAL at startup, so if it came up before the
 # container it has no card at all -- restart it now that the HAL is there.
 systemctl restart lumen-pulseaudio.service || say "WARNING: pulseaudio did not restart"
+
+# Same story for bluebinder: it is pulled in by the container unit, but it will
+# have failed if it got there before /dev/vhci existed.
+if [[ ! -e /sys/class/bluetooth/hci0 ]]; then
+	systemctl reset-failed bluebinder.service 2>/dev/null || true
+	systemctl restart bluebinder.service || say "WARNING: bluebinder did not restart"
+fi
 
 sleep 120
 rm -f "$MARK"
