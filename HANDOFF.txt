@@ -1,0 +1,257 @@
+LUMEN — HANDOFF
+Written 2026-10-17, after the night of 16→17 October.
+Branch: stage1-boots. Working tree clean. 24 commits this session.
+
+Read this first, then docs/DECISIONS.md for the "why" behind anything here.
+Numbers in brackets like (044) are DECISIONS entries.
+
+
+================================================================
+1. THE ONE-PARAGRAPH VERSION
+================================================================
+
+The phone boots our own shell, and the shell is finished to the brief: all
+eight milestones plus the keyboard. What is NOT finished is the phone. Audio
+and sensors are blocked by the secure side of the SoC and are no longer an
+ordinary to-do — they need a decision from you (section 4). The modem has
+never worked and nobody had tried it until last night. Those two things, not
+the shell, are what stand between Lumen and "a usable phone".
+
+
+================================================================
+2. WHAT WORKS RIGHT NOW
+================================================================
+
+The phone boots to Lumen with no laptop attached:
+  - lumen-shell.service runs /opt/lumen-shell/lumen-shell as the session,
+    verified across a reboot (40s cold boot to home).
+  - The old spike shell is kept at /opt/lumen-shell/lumen-shell-spike as a
+    way back if the new one ever breaks.
+
+Shell — all eight milestones of docs/lumen-shell-handoff/BUILD_BRIEF.md:
+  1 scaffold, 2 home, 3 app list, 4 control panel, 5 notifications,
+  6 OSD, 7 lock screen, 8 motion pass.
+  Plus the on-screen keyboard (not a numbered milestone, but needed).
+
+  - Home: clock, favourites, and the A–Z rail. There is no launcher: the
+    rail IS the app list, Niagara style — thumb on the rail replaces the
+    favourites in place with that letter's apps, slide to change letter,
+    slide left onto a row and let go to open it (041).
+  - Gesture strip thirds: left = control panel, middle = home (hold = recents),
+    right = notifications.
+  - Recents: swipe a card aside to close it.
+  - Control panel: battery, screenshot, settings, lock (waits on M7 wiring),
+    power off; volume and brightness sliders; six toggles. Everything says
+    what is behind it — Wi-Fi (NetworkManager) and airplane (rfkill) work,
+    brightness drives the backlight, and anything with no backend is drawn
+    dim with the reason ("No adapter", "No daemon", "No gamma path",
+    "No sensor").
+  - Notifications: the shell owns org.freedesktop.Notifications on the app
+    session bus. Cards, actions, critical styling, banners, do-not-disturb,
+    clear all.
+  - Lock screen: PAM PIN (the account password, currently 1234), counts-only
+    notifications, power key locks/blanks/wakes, long-press power gives
+    Lock / Restart / Power off.
+  - 60fps, and 0% CPU when nothing moves (037).
+
+Hardware that works: display, touch, brightness, Wi-Fi, battery reporting,
+the power key, charging (the charger limit is raised at boot because Lumen
+never negotiates USB-PD).
+
+
+================================================================
+3. WHAT IS BROKEN, AND HOW BADLY
+================================================================
+
+(a) AUDIO AND SENSORS — blocked on the secure side, not on us. (044, 045)
+
+    One root cause, not two. The chain, measured end to end:
+      PulseAudio's droid module loads the right HAL, adev_open returns EINVAL
+      → the HAL wants /dev/snd/controlC0..7 and /dev/snd holds only "timer"
+      → the ALSA card is never registered because the AoC is not running
+      → "aoc ...: GSA: Failed to start AOC: -5"
+      → GSA cannot open a TrustZone channel ("TZ: failed (-2) to create chan")
+      → there is no /dev/trusty-ipc-dev0, because the TEE never announces one.
+    The AoC is also Tensor's sensor hub, so "no rotation" is the same bug.
+
+    Our kernel's half of the handshake is CORRECT. Instrumented modules on a
+    full boot show GET_DESCR returning 128 bytes and VIRTIO_START returning 0
+    — the TEE accepts everything and then never speaks again: no GO_ONLINE,
+    zero interrupts, no device. The TEE brings up exactly ONE service
+    (otp-proxy-srv) where a healthy phone brings up many.
+
+    Dead ends, do not re-walk them (all in docs/debug-log.md):
+      - "validate_descr: unexpected status 1" in the TEE log is a RED HERRING;
+        it appears in the same boot where VIRTIO_START returns 0.
+      - Deferring trusty-ipc does not help AND breaks the boot: gsa needs its
+        symbols, ufs_exynos_gs needs gsa, so you lose UFS and land in the
+        rescue shell. It is behind lumen.defer_tipc=1 now, off by default.
+      - Cold boot behaves identically (it is not a warm-reboot artifact).
+      - Kernel config is not the difference: zero TRUSTY/VIRTIO deltas
+        against stock.
+      - Unbinding/re-probing trusty-virtio live PANICS THE KERNEL. Don't.
+
+(b) MODEM — never worked, never tried before last night. (043)
+
+    modem_state reads OFFLINE. What exists: the cpif kernel nodes
+    (/dev/umts_boot0, umts_ipc0, umts_rfs0 …), /vendor/bin/hw/rild_exynos
+    (starts fine once the container runs), ofono + its binder plugin on the
+    Debian side. What is missing, in blocking order:
+      1. Nothing boots the modem. /vendor/bin/cbd and
+         /vendor/bin/shared_modem_platform are both on the partition but the
+         container's init defines no service for either.
+      2. /dev/block/by-name is empty, so nothing can load modem firmware by
+         partition name.
+      3. rild loops waiting for a Samsung HAL
+         (vendor.samsung_slsi.telephony.hardware.radioExternal) that nothing
+         provides.
+      4. lshal lists ZERO android.hardware.radio interfaces for ofono to bind.
+
+(c) BLUETOOTH — needs a kernel rebuild with CONFIG_BT_HCIVHCI. No adapter
+    exists without it (/sys/class/bluetooth is empty). This one is ordinary
+    work, not a wall.
+
+(d) CAMERA — blocked by Android linker namespaces (vendor libc++ vs system
+    libbinder). Also behind the same HAL as the torch.
+
+(e) SUSPEND/RESUME — never verified. Stage 2's exit test includes it.
+
+(f) GPU — still llvmpipe. The shell holds 60fps anyway. Mali through
+    libhybris is the Stage 5a research item; panfrost is not an option while
+    mali_kbase owns the GPU for the container's HALs.
+
+(g) Smaller shell things:
+      - Firefox does not quite fill the screen. Sizing clients in their own
+        units fixes that but breaks touch everywhere (038, then reverted).
+        The likely proper fix — let the surface item take the surface's size
+        and scale it into the layout, so Qt maps input through the transform
+        — is written up in docs/debug-log.md, untested.
+      - GTK's blue "droplets" (touch text handles) pile up at the caret.
+        Driving apps with pointer events clears them completely, but then GTK
+        stops asking for an input method and the keyboard never appears, so
+        GTK apps keep touch. Trade accepted deliberately.
+      - The PIN has no rate limiting. A wrong guess costs an attacker
+        nothing. Belongs in Authenticator (C++), not QML. Noted in SECURITY.md.
+      - Launcher search and the Files tab died with the launcher. If search
+        is wanted it belongs on the rail.
+      - GNOME Settings' "Displays" panel does nothing: it needs Mutter's
+        DisplayConfig, which we deliberately do not implement (039).
+
+
+================================================================
+4. WHAT NEEDS A DECISION FROM YOU
+================================================================
+
+(1) THE AVB / RELOCK QUESTION — this is the big one.
+    Audio and sensors are gated by the secure side. The two ways to learn
+    more both cost something:
+      a. Read /dev/trusty-log0 on a WORKING boot (stock Android) to see what
+         a healthy Trusty startup looks like. Unsafe today: userdata holds
+         our Debian rootfs, and stock Android would try to mount it and may
+         offer a factory reset.
+      b. Test whether the secure side gates on verified boot — which means
+         enrolling a custom AVB key and relocking the bootloader (Stage 6).
+         If that is what unlocks the AoC, then audio and sensors are a
+         Stage 6 deliverable, not Stage 2, and the roadmap should say so.
+    Nothing here is urgent, but nothing moves until you pick a direction.
+
+(2) IS THE MODEM WORTH PORTING? It is a real project (section 3b), and
+    "a phone that cannot call" is a fair description of Lumen today. If the
+    answer is yes it probably deserves its own stage; if no, Stage 2's exit
+    criteria need rewriting to match what Lumen is actually for.
+
+(3) ANDROID COMPAT — still the open question from DECISIONS. Unchanged.
+
+
+================================================================
+5. HOW TO WORK ON THIS (hard-won, saves hours)
+================================================================
+
+SHELL — source lives on the phone at /home/droidian/lumen-shell-new, owned
+by root. scp changed files there, then:
+    sudo cmake --build build -j8
+    sudo install -m755 build/lumen-shell /opt/lumen-shell/lumen-shell
+    sudo systemctl restart lumen-shell
+A test script that starts the shell WITHOUT building runs the previous
+binary — the QML is compiled into the executable.
+
+TESTING ON DEVICE
+    /usr/local/bin/lumen-touch tap|swipe|swipehold|click|key|keyhold
+    It drops a tap now and then: retry until a log line proves it landed.
+    Screenshots: touch /tmp/lumen-shot-request, then wait for
+    /tmp/lumen-shot.png to STOP GROWING before copying (early copies are
+    truncated PNGs).
+    The compositor socket is lumen-0, not wayland-0.
+    The shell's private app bus is the newest /tmp/dbus-*.
+
+NEVER LEAVE THE PHONE BLANKED
+    The power key blanks via bl_power, not brightness. To recover:
+      echo 0 > /sys/class/backlight/panel0-backlight/bl_power
+      echo 4095 > /sys/class/backlight/panel0-backlight/brightness
+    The shell now asserts both at startup, so a restart cannot leave you dark.
+
+ANDROID CONTAINER (needed for binder, HALs, anything hybris)
+    sudo systemctl start lumen-android.service
+    Then, if /apex/com.android.runtime is not a mountpoint:
+      sudo /usr/local/sbin/lumen-android-prepare
+    Without that bind, every hybris client dies with
+    'library "libc.so" not found'. The container starts ONCE per boot.
+
+KERNEL / MODULE BUILDS (bazel, in the container)
+    Device module targets need BOTH:
+      --config=use_source_tree_aosp   (plain --config=bluejay tries to
+                                       download GKI prebuilts and gets a 501)
+      --defconfig_fragment=//lumen:lumen_defconfig
+    Without the fragment the build fails on PPP/L2TP modules, because
+    scripts/kernel-build.sh trims them from aosp/modules.bzl.
+    Example that worked:
+      tools/bazel build --config=bluejay --config=use_source_tree_aosp \
+        --defconfig_fragment=//lumen:lumen_defconfig --lto=thin --notrim \
+        --jobs=8 //private/google-modules/trusty:trusty
+
+REPLACING A MODULE THE INITRAMFS LOADS
+    Editing the loader on the rootfs does NOTHING: modules are loaded before
+    switch_root. Use the new hook:
+      LUMEN_EXTRA_MODULES=<dir> scripts/make-initrd.sh <halium initrd> <out>
+    which ships those .ko files at /lumen-mods and prefers them by name.
+
+RESCUE SHELL
+    If the rootfs does not mount, the initrd brings up USB networking on a
+    DIFFERENT subnet and a telnet shell:
+      scripts/lumen-telnet.py --host 192.168.2.15 'uname -r'
+    (The normal address is 10.15.19.82 over ssh as droidian.)
+
+FLASHING / BOOTING
+    Nothing was flashed during this session. Every kernel test used
+    `fastboot boot`, which loads into RAM — a power cycle always returns to
+    the flashed boot. Getting into fastboot needs the buttons
+    (Vol-Down + Power); the phone runs Debian, so there is no adb.
+    Restore points on the laptop:
+      ~/lumen-work/out/lumen-boot/boot-lumen-real.img   (what boot_a holds)
+      ~/lumen-work/factory/stock-img/                   (stock boot, vbmeta,
+                                                         vendor_boot, vendor_dlkm)
+      ~/lumen-backups/REDACTED-SERIAL-20261010-140705/   (device-unique parts)
+    Still true: never flash a bootloader older than bluejay-16.4-14548185,
+    and after any wipe turn OFF Automatic system updates in Developer options.
+
+DIAGNOSTIC IMAGES LEFT READY
+    ~/lumen-work/out/lumen-boot/boot-trusty-normal.img
+        our kernel + instrumented trusty-virtio/trusty-ipc, normal boot order.
+    ~/lumen-work/out/lumen-boot/boot-trusty-debug.img
+        same, but defers trusty-ipc — BREAKS THE BOOT on purpose (rescue
+        shell), only useful for the deferral experiment.
+
+
+================================================================
+6. IF YOU ONLY DO THREE THINGS NEXT
+================================================================
+
+1. Decide the AVB/relock question (section 4.1). Everything about audio and
+   sensors waits on it, and it may move them to Stage 6.
+2. Bluetooth: rebuild the kernel with CONFIG_BT_HCIVHCI and flash. It is the
+   only hardware item left that is plain work rather than a wall.
+3. Fix Firefox's window size properly (section 3g) — the approach is written
+   down, it is maybe an hour, and it is the most visible shell rough edge.
+
+Not urgent, but cheap and worth it: suspend/resume has never been tested,
+and it is in Stage 2's exit criteria.
