@@ -23,9 +23,20 @@ die() { echo "error: $*" >&2; exit 1; }
 in=$1 out=$2
 echo "$SHA256  $in" | sha256sum -c --quiet || die "$in is not the pinned Halium initrd"
 
+# Diagnostics only: LUMEN_EXTRA_MODULES=<dir> ships the .ko files in that
+# directory inside the ramdisk at /lumen-mods and loads them in place of the
+# vendor_dlkm copies of the same name -- which is the only way to replace a
+# module that the initramfs itself loads (DECISIONS 044).
+EXTRA_MODULES=${LUMEN_EXTRA_MODULES:-}
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/src" "$work/ovl/scripts"
+if [[ -n "$EXTRA_MODULES" ]]; then
+    mkdir -p "$work/ovl/lumen-mods"
+    cp "$EXTRA_MODULES"/*.ko "$work/ovl/lumen-mods/"
+    echo "initrd: shipping $(ls "$EXTRA_MODULES" | tr '\n' ' ')in /lumen-mods"
+fi
 (cd "$work/src" && gzip -dc "$in" | cpio -id --quiet scripts/halium)
 
 # Replace the fixed 1 s sleep after module loading with a bounded wait.
@@ -228,13 +239,27 @@ new = """	LUMEN_CMDLINE=$(cat /proc/cmdline)
 			_base=${_mod%.ko}
 			_name=$(echo "$_base" | tr '-' '_')
 			grep -q "^$_name " /proc/modules 2>/dev/null && continue
-			if insmod "/lib/modules/$_mod" $(lumen_mod_params "$_base") 2>/dev/null; then
+			_src="/lib/modules/$_mod"
+			# A diagnostic build may carry its own copy of a module
+			# the vendor partition also has; prefer ours, and hold
+			# trusty-ipc back until virtio has started (DECISIONS 044).
+			[ -f "/lumen-mods/$_mod" ] && _src="/lumen-mods/$_mod"
+			if [ -f /lumen-mods/trusty-ipc.ko ] && [ "$_mod" = "trusty-ipc.ko" ]; then
+				continue
+			fi
+			if insmod "$_src" $(lumen_mod_params "$_base") 2>/dev/null; then
 				_got=$((_got + 1))
 			fi
 		done
 		tell_kmsg "lumen: module pass $_pass loaded $_got (total $(wc -l < /proc/modules))"
 		[ "$_got" -eq 0 ] && break
 	done
+	if [ -f /lumen-mods/trusty-ipc.ko ]; then
+		tell_kmsg "lumen: loading deferred trusty-ipc"
+		insmod /lumen-mods/trusty-ipc.ko 2>/dev/null \
+			&& tell_kmsg "lumen: trusty-ipc loaded" \
+			|| tell_kmsg "lumen: trusty-ipc FAILED"
+	fi
 	tell_kmsg "lumen: modules done, udc=[$(ls /sys/class/udc 2>/dev/null | tr '\n' ' ')]"
 """
 if s.count(old) != 1:
