@@ -72,6 +72,13 @@ public:
         m_env.insert("GSK_RENDERER", "cairo");
         m_env.insert("MOZ_ACCELERATED", "0");
         m_env.insert("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        // WebKit sandboxes its web processes with bubblewrap, which needs user
+        // namespaces -- and this kernel is built without CONFIG_USER_NS, so
+        // bwrap dies with "Creating new namespace failed: Invalid argument"
+        // and GNOME Web never opens a page. Turning the sandbox off is the
+        // only way to have a browser at all until the kernel grows USER_NS,
+        // which is also what Flatpak needs (DECISIONS 063, SECURITY.md).
+        m_env.insert("WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS", "1");
 
         // Our KMS pitch shim is for the compositor's own scanout; a client has
         // no business loading it.

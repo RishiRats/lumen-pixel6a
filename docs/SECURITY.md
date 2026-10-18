@@ -60,3 +60,20 @@
 ## Rules
 - Any change affecting a control above must update this table.
 - Signing keys and credentials never go in the repo.
+
+## Known regression: the WebKit sandbox is off (2026-10-18)
+
+Apps launched by the shell run with `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`
+because the kernel is built without `CONFIG_USER_NS` and bubblewrap cannot
+create a namespace, so GNOME Web cannot open a page at all with the sandbox on
+(DECISIONS 063).
+
+- **What it costs:** a WebKit renderer compromise is no longer contained; web
+  content runs with the privileges of the browser process, and the session runs
+  as root today.
+- **Scope:** every app the shell launches inherits the variable, so it applies
+  to any WebKitGTK app, not only GNOME Web.
+- **The fix, not a mitigation:** `CONFIG_USER_NS=y` in `kernel/lumen_defconfig`,
+  rebuild, `fastboot boot` to test, then flash. That also unblocks Flatpak,
+  which is the project's app strategy and is equally dead without it. Remove
+  the variable from `launcher.h` in the same change.

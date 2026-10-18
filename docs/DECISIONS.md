@@ -1957,3 +1957,31 @@ LTE on this network anyway. And 5G is not reachable at all for now: ofono lists
 `android.hardware.radio@1.2::IRadio`, a HIDL interface that predates NR. 5G
 would mean getting the plugin onto the AIDL radio interface -- the same
 HIDL-vs-AIDL shape as everything else in this project.
+
+### 063 — No CONFIG_USER_NS: one missing kernel option costs us Flatpak and the browser (2026-10-18)
+
+GNOME Web would not open a page and Whatsie (installed from the store as a
+Flatpak) would not start. Same cause, one line of kernel config: our kernel is
+built **without `CONFIG_USER_NS`**, so `bwrap` cannot create a namespace and
+dies with `Creating new namespace failed: Invalid argument`. WebKit sandboxes
+every web process with bubblewrap, and Flatpak *is* bubblewrap, so both are
+dead on arrival. `unshare --user` fails with EINVAL on the device, which is the
+one-line way to confirm it.
+
+This matters more than two apps: CLAUDE.md's app strategy is **Flatpak from
+Flathub**, and none of it can run on this kernel. `CONFIG_USER_NS=y` belongs in
+`kernel/lumen_defconfig`, with a `fastboot boot` test before any flash.
+
+Until then, apps launch with `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`
+(launcher.h), which gets GNOME Web past the bwrap failure. That is a real
+security regression and is recorded in SECURITY.md: web content runs with the
+same privileges as the browser process, and the shell session runs as root.
+It buys a browser until the kernel is rebuilt; it is not a resting place.
+
+**Also fixed while in here:** `phosh-mobile-settings` declares
+`OnlyShowIn=Phosh` and the shell only accepted `GNOME`, so a perfectly good
+phone settings app was invisible; Flatpak's exported desktop files and icons
+live under prefixes a system service has no `XDG_DATA_DIRS` for, so store-
+installed apps never appeared in the rail (both fixed, Whatsie now shows with
+its icon); and LibreOffice needed `libreoffice-gtk3` or soffice falls back to
+X11 and exits with "Can't open display".
