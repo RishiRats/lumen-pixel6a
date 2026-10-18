@@ -43,6 +43,19 @@ THE SHELL
   gnome-calls --daemon (so calls arrive without opening the dialler) and
   gsd-rfkill (so Settings sees Bluetooth).
 
+AFTER A REBOOT, NOTHING NEEDS TAPPING (062)
+  lumen-radios-autostart starts the container 20 s after the shell, modprobes
+  hci_vhci, restarts PulseAudio and revives bluebinder. Verified on a clean
+  boot: audio, Bluetooth and an LTE registration with no intervention. It is
+  guarded -- a start that reboots the phone makes the next boot stand down
+  instead of looping. The apex binds that everything depends on are re-made
+  after the container by lumen-android-apex; without them /system/bin/linker64
+  dangles and NO Android binary runs, which is what killed audio, Bluetooth
+  and the modem together.
+  PATIENCE: the RIL takes ~2.5 min to register its radio HAL. Start the stack
+  once and leave it alone for five minutes. "Querying PIN authentication state
+  failed" appears on healthy boots too. Never force TechnologyPreference=lte.
+
 DAILY-DRIVER SHELL (061)
   Status bar: clock and battery left, cellular (operator, 4G/5G/3G/2G,
   strength) and Wi-Fi (strength) right. Nothing crosses the camera band; the
@@ -101,6 +114,17 @@ see the bug in section 4.
       If that does not bring the network back, re-seat the SIM and tap it
       again. That is what was needed on 2026-10-17.
     DECISIONS 061.
+
+(a2) NO CONFIG_USER_NS IN THE KERNEL -- and that is why there is no Flatpak
+    and no working browser. bwrap cannot create a namespace ("Creating new
+    namespace failed: Invalid argument"); WebKit sandboxes every web process
+    with it and Flatpak *is* it. `unshare --user --map-root-user true` fails
+    with EINVAL on the device: that is the one-line check. Put
+    CONFIG_USER_NS=y in kernel/lumen_defconfig, rebuild, `fastboot boot` to
+    test, then flash -- and remove WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS
+    from launcher.h in the same change (SECURITY.md records why it is there).
+    The whole Flatpak app strategy in CLAUDE.md depends on this one option.
+    DECISIONS 063.
 
 (b) FIXED, UNVERIFIED: the dead Recents card per call. Recents now keeps one
     card per app (dropOtherWindowsOf in Main.qml) -- an app's older window stops
