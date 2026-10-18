@@ -96,9 +96,17 @@ AppModel::AppModel(QObject *parent) : QAbstractListModel(parent)
             if (k.value("Type") != QLatin1String("Application") || isTrue(k.value("NoDisplay"))
                 || isTrue(k.value("Hidden")) || k.value("Exec").isEmpty())
                 continue;
+            // We are a phone shell built on GNOME's stack, so take both
+            // markers: Phosh-only entries (phosh-mobile-settings is one) are
+            // exactly the phone-shaped apps this shell wants, and dropping
+            // them hid apps the owner could see were installed.
             const QString onlyIn = k.value("OnlyShowIn");
-            if (!onlyIn.isEmpty() && !onlyIn.split(';').contains(QLatin1String("GNOME")))
-                continue;
+            if (!onlyIn.isEmpty()) {
+                const auto desktops = onlyIn.split(';', Qt::SkipEmptyParts);
+                if (!desktops.contains(QLatin1String("GNOME"))
+                    && !desktops.contains(QLatin1String("Phosh")))
+                    continue;
+            }
 
             AppEntry e;
             e.id = id;

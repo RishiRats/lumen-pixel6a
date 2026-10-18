@@ -31,6 +31,24 @@ int main(int argc, char *argv[])
     if (qEnvironmentVariableIsEmpty("QT_WAYLAND_HARDWARE_INTEGRATION"))
         qputenv("QT_WAYLAND_HARDWARE_INTEGRATION", "shm-emulation-server");
 
+    // Flatpak installs its apps' desktop files and icons under its own export
+    // directories, and a system service inherits none of the session's
+    // XDG_DATA_DIRS -- so apps installed from the store (Whatsie was the first)
+    // were nowhere in the app list, however well they were installed. Add the
+    // export paths before anything asks QStandardPaths.
+    {
+        QStringList dataDirs = qEnvironmentVariable("XDG_DATA_DIRS",
+                                                    QStringLiteral("/usr/local/share:/usr/share"))
+                                   .split(QLatin1Char(':'), Qt::SkipEmptyParts);
+        for (const QString &exports : { QStringLiteral("/var/lib/flatpak/exports/share"),
+                                        QDir::homePath()
+                                            + QStringLiteral("/.local/share/flatpak/exports/share") }) {
+            if (QDir(exports).exists() && !dataDirs.contains(exports))
+                dataDirs << exports;
+        }
+        qputenv("XDG_DATA_DIRS", dataDirs.join(QLatin1Char(':')).toUtf8());
+    }
+
     QGuiApplication app(argc, argv);
     app.setOrganizationName(QStringLiteral("Lumen"));
     app.setApplicationName(QStringLiteral("lumen-shell"));
