@@ -244,7 +244,7 @@ WaylandCompositor {
             Keyboard {
                 id: keyboard
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                visible: imBridge.wantsInput && !comp.locked
+                visible: imBridge.wantsInput && !comp.locked && !comp.keyboardSuppressed
                 seat: comp.defaultSeat
                 onDismissRequested: imBridge.dismiss()
 
@@ -459,6 +459,33 @@ WaylandCompositor {
                            note: "", glyph: "" })
         }
         return out
+    }
+
+    // Which app is in front, by app_id, or "" on home. The keyboard needs it,
+    // and it is the obvious handle for anything else that is per-app.
+    readonly property string currentAppId: {
+        if (currentApp < 0 || currentApp >= openAppsModel.count)
+            return ""
+        const entry = openAppsModel.get(currentApp)
+        const toplevel = entry && entry.surf ? entry.surf.toplevel : null
+        return toplevel ? (toplevel.appId || "") : ""
+    }
+
+    // Apps that draw their own keypad. Calculator enables text-input on its
+    // display -- you can type an expression into it -- so the shell's keyboard
+    // came up and covered the buttons the owner was actually pressing. The
+    // keyboard is suppressed for these, not for text fields in general.
+    readonly property var noKeyboardApps: ["org.gnome.Calculator", "gnome-calculator"]
+    readonly property bool keyboardSuppressed: {
+        const id = currentAppId.toLowerCase()
+        if (id === "")
+            return false
+        for (let i = 0; i < noKeyboardApps.length; ++i) {
+            const muted = noKeyboardApps[i].toLowerCase()
+            if (id === muted || id === muted + ".desktop")
+                return true
+        }
+        return false
     }
 
     // One window per app, like a phone. GTK reports app_id as the desktop id,

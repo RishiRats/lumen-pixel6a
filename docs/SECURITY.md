@@ -55,25 +55,27 @@
    belongs in `Authenticator`, not in QML, so the delay cannot be skipped by driving the compositor.
    Full-disk encryption (Stage 3) is what actually protects data at rest.
 7. **Optional Android compatibility (if ever added)** would be the largest attack surface — must stay off by default, sandboxed, and started on demand.
-8. **The Halium container shares the host pid namespace** (`lxc.namespace.clone = mnt uts net`, DECISIONS 022). It is not a sandbox: Android's `init` and every vendor HAL run as root in the host pid namespace, so they can see and signal host processes (including `lumen-shell`), and host processes can see and signal them. This is forced, not chosen — `mali_kbase` NULL-dereferences and oopses the kernel when a GPU client lives in a non-init pid namespace, so a private pid namespace makes the GPU unusable. It also has no ipc or user namespace, because `SYSVIPC` and `USER_NS` are KMI poison on Tensor (DECISIONS 021). Mitigate with what is left: keep `mnt`/`uts`/`net` cloned, drop capabilities the container does not need (`sys_boot` is already dropped), confine it with AppArmor, and treat the container as a hostile-but-necessary root process rather than an isolated one. Revisiting requires building `mali_kbase` from source.
+8. **The Halium container shares the host pid namespace** (`lxc.namespace.clone = mnt uts net`, DECISIONS 022). It is not a sandbox: Android's `init` and every vendor HAL run as root in the host pid namespace, so they can see and signal host processes (including `lumen-shell`), and host processes can see and signal them. This is forced, not chosen — `mali_kbase` NULL-dereferences and oopses the kernel when a GPU client lives in a non-init pid namespace, so a private pid namespace makes the GPU unusable. It also has no ipc or user namespace. `USER_NS` is no longer the reason -- the kernel has had user namespaces since 2026-10-30 (DECISIONS 064) -- but `SYSVIPC` remains KMI poison on Tensor (DECISIONS 021), and the container's config has not been revisited since; giving it a user namespace is now possible and worth doing on its own merits. Mitigate with what is left: keep `mnt`/`uts`/`net` cloned, drop capabilities the container does not need (`sys_boot` is already dropped), confine it with AppArmor, and treat the container as a hostile-but-necessary root process rather than an isolated one. Revisiting requires building `mali_kbase` from source.
 
 ## Rules
 - Any change affecting a control above must update this table.
 - Signing keys and credentials never go in the repo.
 
-## Known regression: the WebKit sandbox is off (2026-10-18)
+## Closed: the WebKit sandbox is back on (2026-10-30)
 
-Apps launched by the shell run with `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1`
-because the kernel is built without `CONFIG_USER_NS` and bubblewrap cannot
-create a namespace, so GNOME Web cannot open a page at all with the sandbox on
-(DECISIONS 063).
+From 2026-10-18 the shell passed `WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1` to
+every app it launched, because the kernel had no `CONFIG_USER_NS`, bubblewrap
+could not create a namespace, and GNOME Web could not open a page at all with
+the sandbox on (DECISIONS 063). While that was true, a WebKit renderer
+compromise was uncontained and web content ran with the privileges of a session
+that runs as root.
 
-- **What it costs:** a WebKit renderer compromise is no longer contained; web
-  content runs with the privileges of the browser process, and the session runs
-  as root today.
-- **Scope:** every app the shell launches inherits the variable, so it applies
-  to any WebKitGTK app, not only GNOME Web.
-- **The fix, not a mitigation:** `CONFIG_USER_NS=y` in `kernel/lumen_defconfig`,
-  rebuild, `fastboot boot` to test, then flash. That also unblocks Flatpak,
-  which is the project's app strategy and is equally dead without it. Remove
-  the variable from `launcher.h` in the same change.
+**Fixed at the kernel, which is where it belonged.** `CONFIG_USER_NS=y` plus
+`CONFIG_IPC_NS=y`/`CONFIG_POSIX_MQUEUE=y` are in `kernel/lumen_defconfig`,
+verified KMI-clean against the stock vendor modules and flashed to `boot_a` on
+2026-10-30 (DECISIONS 064, 066). The override is removed from `launcher.h`, and
+Flatpak's bubblewrap sandbox works for the same reason.
+
+**Do not reintroduce the variable to fix a browser problem.** If WebKit fails to
+start a web process, the cause is now something else, and the sandbox is the one
+thing standing between a renderer bug and a root session.

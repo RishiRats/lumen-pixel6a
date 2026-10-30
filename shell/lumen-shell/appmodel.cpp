@@ -191,6 +191,42 @@ QVariantList AppModel::appsForLetter(const QString &letter) const
     return out;
 }
 
+QVariantList AppModel::appsFromLetter(const QString &letter, int limit) const
+{
+    QVariantList out;
+    if (limit <= 0)
+        return out;
+    const QString from = letter.toUpper();
+
+    // m_apps is already sorted by name, case-insensitively, so "the apps at
+    // this letter and after it" is one walk from the first match.
+    int start = -1;
+    for (int i = 0; i < m_apps.size(); ++i) {
+        if (m_apps[i].name.left(1).toUpper() >= from) {
+            start = i;
+            break;
+        }
+    }
+    if (start < 0)
+        return out;   // nothing at or after this letter
+
+    // A short tail would leave the column half empty, so back up far enough to
+    // fill it: the chosen letter still heads the list wherever possible, but
+    // the last letters of the alphabet show what precedes them rather than a
+    // gap.
+    if (m_apps.size() - start < limit)
+        start = qMax(0, m_apps.size() - limit);
+
+    for (int i = start; i < m_apps.size() && out.size() < limit; ++i) {
+        const AppEntry &e = m_apps[i];
+        out << QVariantMap { { QStringLiteral("id"), e.id },
+                             { QStringLiteral("name"), e.name },
+                             { QStringLiteral("icon"), e.icon },
+                             { QStringLiteral("letter"), e.name.left(1).toUpper() } };
+    }
+    return out;
+}
+
 QVariantMap AppModel::get(const QString &id) const
 {
     for (const AppEntry &e : m_apps) {

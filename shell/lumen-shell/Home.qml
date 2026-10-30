@@ -123,7 +123,15 @@ Item {
                 }
                 Text {
                     anchors.verticalCenter: parent.verticalCenter
-                    text: rail.peekApps.length + (rail.peekApps.length === 1 ? " app" : " apps")
+                    // Count only the apps actually at this letter: the rows
+                    // below it belong to the letters that follow.
+                    text: {
+                        let n = 0
+                        for (let i = 0; i < rail.peekApps.length; ++i)
+                            if (rail.peekApps[i].letter === rail.letter)
+                                ++n
+                        return n + (n === 1 ? " app" : " apps")
+                    }
                     color: Tokens.c.inkMuted
                     font { family: Tokens.fontFamily; pixelSize: Tokens.type.tag.size }
                 }
@@ -136,6 +144,11 @@ Item {
                     height: Tokens.rowH
                     radius: Tokens.radiusSm
                     readonly property bool current: index === rail.activeIndex
+                    // Apps after the chosen letter are context: still there,
+                    // still tappable, but they do not compete with it.
+                    readonly property bool onLetter: !modelData.letter
+                                                     || modelData.letter === rail.letter
+                    opacity: current || onLetter ? 1 : 0.55
                     color: current ? Tokens.c.accent : "transparent"
 
                     Row {
@@ -205,6 +218,16 @@ Item {
         height: Math.min(parent.height * 0.52, implicitHeight)
         letters: home.letters
         peekList: peekList
+        // Fill the column, no more: from the bottom of the clock block down to
+        // the gesture strip, less the letter header. Measured rather than
+        // guessed so it still fits if the type scale or the strip changes.
+        peekCapacity: {
+            const top = Tokens.statusbarH + Tokens.space6 + Tokens.type.display.size
+                      + Tokens.space2 + Tokens.type.body.size + Tokens.space6
+            const bottom = Tokens.gestureH + Tokens.space2
+            const space = home.height - top - bottom - header.height
+            return Math.max(3, Math.floor(space / (Tokens.rowH + 2)))
+        }
         onOpen: (appId) => home.open(appId)
     }
 

@@ -33,6 +33,12 @@ public:
     Q_INVOKABLE QStringList letters() const;
     Q_INVOKABLE QVariantList all() const;
     Q_INVOKABLE QVariantList appsForLetter(const QString &letter) const;
+    // The rail's list: start at `letter` and keep going down the alphabet
+    // until `limit` rows are filled, so a letter with two apps still shows a
+    // full column instead of two rows and a hole (Niagara does this, and the
+    // owner asked for it). Each entry carries its own letter so the view can
+    // mark where one section ends and the next begins.
+    Q_INVOKABLE QVariantList appsFromLetter(const QString &letter, int limit) const;
 
 private:
     QList<AppEntry> m_apps;

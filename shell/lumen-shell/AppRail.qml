@@ -1,10 +1,15 @@
 import QtQuick
 
 // The A-Z rail on home's right edge, worked the way Niagara's is: put a thumb
-// on it and home's favourites give way to that letter's apps in the same
+// on it and home's favourites give way to the apps at that letter in the same
 // column, so the two lists are one surface rather than a panel over a panel.
 // Slide up and down to change letter, slide left onto a row and let go to
 // open it, or lift and tap -- the list stays until something is chosen.
+//
+// The list does not stop at the chosen letter. It starts there and carries on
+// down the alphabet until the column is full, because a letter with one app
+// used to give one row and a screen of nothing; the letter you picked heads
+// the list and the rest is context you can still reach without re-scrubbing.
 Item {
     id: rail
 
@@ -13,6 +18,8 @@ Item {
     property string letter: ""
     property var peekApps: []
     property int activeIndex: -1      // row under the finger, -1 while on the rail
+    // How many rows the column has space for; Home measures it and sets it.
+    property int peekCapacity: 8
 
     // The list that replaces the favourites. Home hands it over so a drag off
     // the rail can be hit-tested against the rows without the list needing a
@@ -112,7 +119,7 @@ Item {
                 return
             if (letter !== rail.letter) {
                 rail.letter = letter
-                rail.peekApps = appModel.appsForLetter(letter)
+                rail.peekApps = appModel.appsFromLetter(letter, rail.peekCapacity)
             }
             if (!rail.peeking) {
                 rail.peeking = true

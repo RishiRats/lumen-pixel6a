@@ -114,3 +114,19 @@ CONFIG_UEVENT_HELPER_PATH=""
 # matches the token anywhere in the file and compares the comment line against
 # the real setting, so a comment naming it fails the build.)
 CONFIG_USER_NS=y
+
+# --- IPC namespaces without SysV IPC: the other half of Flatpak (DECISIONS 066) ---
+# With user namespaces on, `bwrap --unshare-user` works but Flatpak still dies
+# with "Creating new namespace failed: Invalid argument", because it also
+# unshares IPC. Measured on device 2026-10-30: of user/pid/ipc/uts/net/cgroup/
+# mount/time, every unshare succeeds except ipc.
+#
+# The KMI-POISON list above rules out SysV IPC for ever -- it puts sysvsem and
+# sysvshm in task_struct and changes thousands of CRCs. But the dependency is
+#     IPC_NS depends on (SYSVIPC || POSIX_MQUEUE)
+# so POSIX message queues open the same door without touching task_struct, and
+# nsproxy already carries its ipc_ns pointer unconditionally. Verify the same
+# way as DECISIONS 064: diff Module.symvers CRCs against the previous build and
+# expect additions only.
+CONFIG_POSIX_MQUEUE=y
+CONFIG_IPC_NS=y
