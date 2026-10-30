@@ -1,0 +1,43 @@
+diff --git a/hybris/common/hooks.c b/hybris/common/hooks.c
+index e55cf7d..0c1daab 100644
+--- a/hybris/common/hooks.c
++++ b/hybris/common/hooks.c
+@@ -432,6 +432,29 @@ static int _hybris_hook_pthread_kill(pthread_t thread, int sig)
+     return pthread_kill(thread, sig);
+ }
+ 
++/*
++ * Bionic treats pthread key 0 as "never created", and the getspecific hook
++ * below faithfully copies that: it returns NULL for key 0. glibc, however,
++ * hands key 0 to the first caller in the process. In a bare EGL client the
++ * first caller is the Mali driver, so its per-thread state goes in under key 0
++ * and every read of it comes back NULL -- the driver then works from
++ * uninitialised state and eventually frees a pointer that was never malloc'd
++ * ("free(): invalid pointer" inside libGLES_mali.so at glLinkProgram).
++ *
++ * Park key 0 by asking for another one, so no Android code is ever given it.
++ * One key is leaked for the life of the process, which is the cheap half of
++ * this trade.
++ */
++static int _hybris_hook_pthread_key_create(pthread_key_t *key, void (*destructor)(void *))
++{
++    int ret = pthread_key_create(key, destructor);
++
++    if (ret == 0 && *key == 0)
++        ret = pthread_key_create(key, destructor);
++
++    return ret;
++}
++
+ static int _hybris_hook_pthread_setspecific(pthread_key_t key, const void *ptr)
+ {
+     TRACE_HOOK("key %d ptr %" PRIdPTR, key, (intptr_t) ptr);
+@@ -3032,7 +3055,7 @@ static struct _hook hooks_common[] = {
+     HOOK_DIRECT_NO_DEBUG(pthread_getname_np),
+     HOOK_INDIRECT(pthread_setname_np),
+     HOOK_DIRECT_NO_DEBUG(pthread_once),
+-    HOOK_DIRECT_NO_DEBUG(pthread_key_create),
++    HOOK_INDIRECT(pthread_key_create),
+     HOOK_DIRECT(pthread_setspecific),
+     HOOK_INDIRECT(pthread_getspecific),
+     HOOK_INDIRECT(pthread_attr_init),

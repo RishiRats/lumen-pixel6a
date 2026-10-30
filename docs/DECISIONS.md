@@ -2086,3 +2086,73 @@ pixels (render at half size and let the DPP scale, which the DPU plane can do an
 `lumen-drm-shim.c` is already positioned to help with) or the GPU through hybris EGL, for which
 Droidian's **qt6-qpa-hwcomposer-plugin** is a real starting point that DECISIONS 026 did not know
 existed. See HANDOFF item (i).
+
+### 067 — The GPU is one bug away, and the bug is bionic's TLS under glibc (2026-10-30)
+
+Picking up DECISIONS 026's "GPU acceleration later". The position is much
+sharper now: **the Mali works under hybris right up to one fault**, and that
+fault blocks every route, so it is the only thing worth fixing.
+
+**What works.** A 90-line probe (`gltest.c`, in the scratchpad; rebuild it from
+this entry if needed) gets, through libhybris with `EGL_PLATFORM=null`:
+
+    EGL 1.5, vendor Android            GL_VENDOR:   ARM
+    HYBRIS_native_buffer2: YES         GL_RENDERER: Mali-G78
+    WL_bind_wayland_display: YES       GL_VERSION:  OpenGL ES 3.2 v1.r54p1
+    EXT_image_dma_buf_import: no       vertex + fragment shaders compile
+
+**What fails.** `glLinkProgram` aborts with `free(): invalid pointer` from
+inside `libGLES_mali.so` — the same abort DECISIONS 026 hit, still exactly
+reproducible. The backtrace is useless (the unwinder walks into a frame no
+mapping covers), so it was chased by elimination instead.
+
+**Ruled out, each measured, not argued:**
+- `--enable-mali-quirks`, which Droidian builds without. It only kills the
+  driver's `mali-hist-dump` thread; built with it, bluejay is unchanged.
+- `HYBRIS_PATCH_TLS=1`. Our libhybris already carries Droidian's TLS patcher
+  (`hybris_patch_tls_arch`), and it makes no difference, because that patcher
+  rewrites only the GL TLS slots 3 and 4.
+- pthread key 0 (our `rootfs/patches/libhybris/0001`). Real bug, correctly
+  described upstream — bionic treats key 0 as "never created", hybris's
+  `getspecific` hook copies that, and glibc hands key 0 to the first caller,
+  which in a bare EGL client is the Mali driver. Fixing it did not fix the
+  abort.
+- Qt's hwcomposer QPA as a way round it: `qt6-qpa-hwcomposer-plugin` installs,
+  is ABI-correct for our Qt 6.8.2, loads, and finds the HAL ("Samsung exynos
+  hwcomposer module", API version 2) — then SIGBUSes in a **vndbinder** thread.
+  The composer here is a passthrough shim onto
+  `android.hardware.graphics.composer@2.4-service`, which does run in the
+  container. Same underlying fault, one layer up.
+- panfrost/panthor: not in our kernel at all, and `mali_kbase` owns the GPU.
+  Not a route without a kernel driver, a DT change and Pixel power management.
+
+**What the fault almost certainly is.** ravindu644's Mali series (patch 0001,
+`Droidspaces-Mali`) documents it: Android 14+ libc++ calls bionic functions
+(`__ctype_get_mb_cur_max` and friends) that read `tpidr_el0` slots bionic owns
+— slot 1 (`pthread_internal_t`) and slot -1 (`bionic_tls`). Under a glibc
+process those slots belong to glibc, so the reads land on NULL+0x820 and
+corrupt memory, which surfaces later as a free of a pointer that was never
+allocated. Their fix rewrites every `mrs xN, tpidr_el0` in `libc.so`, `libm.so`
+and `libdl.so` into an `adrp` at a two-page fake TCB. Our vendor blobs are
+Android 16, so this applies to us with room to spare. It also explains why our
+existing patcher, which only touches the GL slots, changes nothing.
+
+**Decision: adopt that series rather than reinvent it**, as a pinned patch
+series in `rootfs/patches/libhybris/` (CLAUDE.md: reuse first, patches as a
+series, pin versions). Base `91f805b`, which is both Droidian's
+`feature/next/lindroid-drm` head here and the guide's stated base.
+
+**Second route, kept warm.** The vendor ships `vulkan.mali.so` and Mesa 25.0.7
+ships `zink_dri.so`, so Mesa Zink on Mali's Vulkan is a real alternative — and
+architecturally the better one, because it hands the compositor a normal Mesa
+EGL with `EXT_image_dma_buf_import`, the extension whose absence killed both
+wlroots (026) and any Qt dmabuf path. Patches 0005-0023 of the same series are
+largely the Vulkan/dmabuf plumbing for exactly this. If the TLS fix lands, try
+GLES through the hwcomposer QPA first (fewer moving parts); if it does not,
+Zink is the fallback and does not need the hwcomposer at all.
+
+**Build notes that cost time to rediscover** are in
+`rootfs/patches/libhybris/README.md`: a self-built libhybris defaults its
+Android library path to `/vendor/lib64:/system/lib64` with no `/android`
+prefix, and the blob's libc++ then goes missing with
+`cannot locate symbol _ZNSt3__113__hash_memoryEPKvm`.
