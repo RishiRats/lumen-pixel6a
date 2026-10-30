@@ -1985,3 +1985,104 @@ live under prefixes a system service has no `XDG_DATA_DIRS` for, so store-
 installed apps never appeared in the rail (both fixed, Whatsie now shows with
 its icon); and LibreOffice needed `libreoffice-gtk3` or soffice falls back to
 X11 and exits with "Can't open display".
+
+### 064 — CONFIG_USER_NS is KMI-safe, and it is in the kernel now (2026-10-30)
+
+DECISIONS 063 ended with "`CONFIG_USER_NS=y` belongs in `kernel/lumen_defconfig`" and the open
+question of whether it would break the phone's stock vendor modules, which is what the KMI-POISON
+list in that file exists to prevent. It does not, and this is how that was established rather than
+assumed.
+
+**Static argument.** Every `CONFIG_USER_NS` `#ifdef` in the exported headers guards inline helpers
+and prototypes -- `current_user_ns()` in `cred.h`, `make_kuid`/`from_kuid` in `uidgid.h`,
+`seq_user_ns()` in `seq_file.h`, the projid helpers -- not a struct layout. Nothing moves in
+`task_struct`, `cred` or `nsproxy`, which is exactly how SYSVIPC, FANOTIFY and NET_L3_MASTER_DEV
+poison the KMI and why they stay off.
+
+**Measurement.** Built the fragment, then diffed the exported-symbol CRCs in `Module.symvers`
+against the previous build (the one running on the phone):
+
+    CRC changed:   0 of 15,780 symbols
+    removed:       0
+    newly exported: 11  -- make_kuid, make_kgid, make_kprojid, from_kuid, from_kgid,
+                           from_kprojid, from_kuid_munged, from_kgid_munged,
+                           from_kprojid_munged, current_in_userns, __put_user_ns
+
+Only additions, every existing CRC byte-identical, so the 304 stock modules still load. The 11 new
+exports are themselves the proof the option took effect -- they exist only with user namespaces on.
+
+**Gotcha worth remembering:** Kleaf's defconfig-fragment checker matches an option token *anywhere*
+in the fragment file, including inside a comment, and then compares that comment line against the
+real setting. A comment mentioning `CONFIG_USER_NS` next to `CONFIG_USER_NS=y` fails the build with
+"actual ... expected ...". Comments in `lumen_defconfig` name an option without the `CONFIG_` prefix.
+
+A flashable image is packed by `scripts/lumen-bootimg.sh` (new): our kernel + Lumen's ramdisk + the
+cmdline `boot_a` actually carries (`loglevel=7 printk.devkmsg=on`), stamped with stock's AVB patch
+level. That sequence previously existed only in shell history, which is a bad place for the one
+command that stops KeyMint eating userdata.
+
+Still to remove once the kernel is flashed and verified:
+`WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS` in `shell/lumen-shell/launcher.h` (SECURITY.md).
+
+### 065 — Why the phone feels sluggish: it is the software rasteriser, and a crash loop nobody saw (2026-10-30)
+
+The owner's report was "animations are still sluggish -- are we on the GPU or still on the CPU?".
+Measured with `scripts/lumen-perf-triage` (new) and a set of A/Bs on the device. Two separate
+causes, one of them nothing to do with graphics.
+
+**1. A HAL was crash-looping every 5 seconds, and systemd was dumping core each time.**
+`vendor.usb-gadget-hal` (`/vendor/bin/hw/android.hardware.usb.gadget-service.gs101`) SIGABRTs the
+instant Android init starts it; init restarts it; `systemd-coredump` writes a dump. On 2026-10-30
+that was **31,662 coredumps and 4.1 GB of /var**, plus 1 GB of journal, with a core burnt on dumping
+and `systemd-coredump` at the top of `ps` every few seconds. This is the same failure mode that
+pulseaudio caused on 2026-10-15 ("that churn, not the GPU, was a real part of 'the phone feels
+sluggish'"), and it went unnoticed because nothing watches for it. Fixed by shadowing the HAL's rc
+file with the empty-file bind-mount that `lumen-android-prepare` already uses for the modem rc
+files; Lumen drives USB through the host's own configfs gadget and never needed it. Guard added:
+`/etc/systemd/coredump.conf.d/99-lumen.conf` caps coredump storage at 256 MB with KeepFree=2 GB, so
+the next crash loop costs bounded disk instead of the rootfs.
+
+**2. The graphics path is 100% CPU, and the frame cost is the rasteriser itself.**
+
+- The GPU is **powered off and unused**: `/sys/devices/platform/1c500000.mali` reports
+  `Power status: off`, `utilization: 0`, Mali-G78 20 cores r0p1, and nothing holds `/dev/mali0`.
+- The cores are **not** the problem, which was the first hypothesis and it was wrong: governor
+  `sched_pixel` on all three clusters, and during interaction every core sits near its ceiling
+  (A55 1803 MHz, A76 1999 MHz, X1 2802 MHz). No cooling device above state 0. PSI cpu some
+  avg10=1.55. Nothing is starved.
+- Frame timing (`QSG_RENDER_TIMING=1`) during a drag: **frame 32-37 ms, of which swap 30-36 ms and
+  render 0-3 ms**, `perWindowFrameDelta` 36-43 ms. Counting the shell's DRM ioctls with strace
+  during a continuous drag gives **~17 commits/s**.
+- `render=2ms` is a red herring: llvmpipe defers rasterisation to the flush, so the work lands in
+  `eglSwapBuffers`. A gdb stack sample of the main thread mid-drag lands in **`pthread_cond_wait`
+  inside `libgallium`** -- the GUI thread waiting for the llvmpipe worker threads to finish the
+  frame. The 30 ms *is* the rasterisation of 1080x2400.
+- llvmpipe already runs 8 worker threads; forcing 7 or 3 changes nothing (`LP_NUM_THREADS` is not a
+  lever here). Total cost is about one core-equivalent per ~17 frames.
+
+**Correction to DECISIONS 034.** That entry concluded "60-63 fps everywhere" from the QML
+`FrameAnimation` counter. That counter ticks with the animation driver, not with presented frames --
+034 itself noticed an idle second reading "15 fps", which is only possible if it ticks without
+rendering. With the screen locked (nothing repainting at all) it still reports 60. **The shell has
+never been measured at 60 fps; the real figure under interaction is 17-30.** Any future frame-rate
+claim must come from frame timings or DRM commits, not from that counter.
+
+**Measurement traps hit on the way, all of them worth knowing:**
+- The lock screen renders nothing, so every measurement taken without unlocking reads as "no
+  frames". Unlock first: tap the ring at 540,2080 then the PIN keys.
+- `lumen-touch swipe` emits 24 moves and each invocation creates a new uinput device and waits for
+  udev, so a loop of swipes is not continuous input.
+- journald rate-limits a 60-line/s logger, so frame logs read as a handful of frames per second.
+  `perWindowFrameDelta` survives the sampling; frame counts do not.
+- The decon/dsim interrupt counters are **not** per-frame (about 0.06/s over 11 hours). They cannot
+  be used as a frame counter, though DRM ioctl counts can.
+- `echo 1234 | sudo -S bash script` prints its prompt on the first output line, so a filter on
+  `^\[sudo` eats the script's first line too.
+
+**Where this leaves the GPU work.** Nothing cheap is left: clocks are maxed, threads are saturated
+at the right count, the wallpaper is already cached as a texture layer (`layer.enabled`), and the
+remaining cost is the irreducible one of shading 2.6 M pixels in software. The two routes are fewer
+pixels (render at half size and let the DPP scale, which the DPU plane can do and which
+`lumen-drm-shim.c` is already positioned to help with) or the GPU through hybris EGL, for which
+Droidian's **qt6-qpa-hwcomposer-plugin** is a real starting point that DECISIONS 026 did not know
+existed. See HANDOFF item (i).

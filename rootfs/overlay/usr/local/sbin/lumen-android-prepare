@@ -117,8 +117,16 @@ fi
 # streaming kmsg during a start: 10k lines, not one marker from the hook.
 EMPTY=/var/lib/lxc/android/empty.rc
 : > "$EMPTY" 2>/dev/null || true
+#
+# The USB gadget HAL joins the list for a different reason: it SIGABRTs the
+# instant init starts it, init restarts it every 5 s, and systemd-coredump
+# dumps each one -- 31,662 dumps and 4.1 GB of /var on 2026-10-30, with a core
+# burnt on dumping them. That churn is felt as UI stutter. Lumen does not need
+# it: USB (including the ssh-over-USB network) is driven by the host's own
+# configfs gadget, not by Android's HAL.
 for rc in cbd.rc rfsd.rc pktrouter.rc \
-          init.modem_logging_control.rc init.shared_modem_platform_l.rc; do
+          init.modem_logging_control.rc init.shared_modem_platform_l.rc \
+          android.hardware.usb.gadget-service.rc; do
     target=$ROOTFS/vendor/etc/init/$rc
     [ -f "$target" ] || continue
     [ -s "$target" ] || continue          # already shadowed

@@ -115,7 +115,16 @@ see the bug in section 4.
       again. That is what was needed on 2026-10-17.
     DECISIONS 061.
 
-(a2) NO CONFIG_USER_NS IN THE KERNEL -- and that is why there is no Flatpak
+(a2) [BUILT 2026-10-30, NOT YET FLASHED] CONFIG_USER_NS is now in
+    kernel/lumen_defconfig, built, and verified KMI-clean against the stock
+    modules: 0 of 15,780 exported-symbol CRCs changed, 11 symbols added
+    (DECISIONS 064). Flashable image packed by scripts/lumen-bootimg.sh at
+    ~/lumen-work/out/lumen-boot/boot-lumen-userns.img -- same ramdisk and
+    cmdline as the running boot_a, stamped with stock's patch level. Test it
+    with `fastboot boot` before flashing, check `unshare --user --map-root-user
+    true` and that 304 modules still load, then remove
+    WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS from launcher.h. Original problem:
+    NO CONFIG_USER_NS IN THE KERNEL -- and that is why there is no Flatpak
     and no working browser. bwrap cannot create a namespace ("Creating new
     namespace failed: Invalid argument"); WebKit sandboxes every web process
     with it and Flatpak *is* it. `unshare --user --map-root-user true` fails
@@ -160,6 +169,49 @@ see the bug in section 4.
     namespaces mix prefixes. It is a tmpfs, so it clears on reboot. Teaching
     lumen-android-prepare to generate a layout-correct one would fix that and
     silence the linker warning every hybris client prints. DECISIONS 057.
+
+(i) EVERY PIXEL IS DRAWN BY THE CPU, AND THAT IS WHY IT FEELS SLUGGISH. The
+    GPU is probed and idle: nothing in Lumen's graphics path touches the Mali.
+    The compositor is Qt eglfs on eglfs_kms, pointed at Mesa
+    (__EGL_VENDOR_LIBRARY_FILENAMES=50_mesa.json in lumen-shell.service), and
+    Mesa cannot drive the Mali because the vendor mali_kbase owns it -- so it
+    lands on kms_swrast/llvmpipe. Clients are forced the same way on purpose
+    (LIBGL_ALWAYS_SOFTWARE=1, GALLIUM_DRIVER=llvmpipe, GSK_RENDERER=cairo in
+    launcher.h) and commit shm buffers, because llvmpipe has no
+    EGL_WL_bind_wayland_display and cannot import dmabuf. The shell measures
+    MEASURED 2026-10-30 (DECISIONS 065), so the guessing is over:
+      - frames cost 32-37 ms, of which swap is 30-36 ms and render 0-3 ms;
+        ~17 DRM commits/s during a drag. The real frame rate under interaction
+        is 17-30 fps, NOT the 60 that DECISIONS 034 claimed -- that number came
+        from a FrameAnimation counter which ticks with the animation driver
+        even when the screen is locked and nothing repaints at all.
+      - the 30 ms is the rasterising itself: a gdb stack of the main thread
+        mid-drag sits in pthread_cond_wait inside libgallium, waiting on the
+        llvmpipe workers. llvmpipe defers everything to the flush, which is why
+        `render` reads as 2 ms.
+      - the cores are NOT starved: governor sched_pixel, every cluster near its
+        ceiling under load, no thermal cooling device above state 0, PSI cpu
+        avg10 1.55. Pinning cores or changing LP_NUM_THREADS (8 by default;
+        tried 7 and 3) changes nothing.
+      - the GPU is powered off and unheld: Power status: off, utilization 0.
+      Nothing cheap is left. The two routes are fewer pixels (render at half
+      size and let the DPP scale it back up -- lumen-drm-shim.c already rewrites
+      drmModeAddFB2 for the pitch defect, so the hook exists) or the GPU.
+      The real fix is GPU acceleration through hybris EGL, which DECISIONS 026
+      ranked second and which now has a concrete starting point we did not know
+      about then: **Droidian packages qt6-qpa-hwcomposer-plugin**
+      (github.com/droidian/qt6-qpa-hwcomposer-plugin), a Qt 6 QPA for
+      hwcomposer EGL platforms -- exactly the piece 026 assumed we would have
+      to port from the Qt 5 mer-hybris plugin. Two known obstacles stand in
+      front of it on bluejay: hwcomposer.gs101.so is HWC2 and libhybris's own
+      test_hwcomposer SIGBUSes on it (DECISIONS 024) while phoc's HWC2 backend
+      works (025), and any hybris GL client hits the Mali blob's allocator
+      mixing (free(): invalid pointer inside libGLES_mali.so at glLinkProgram,
+      026). Mali's Android EGL does export EGL_WL_bind_wayland_display and
+      EGL_HYBRIS_native_buffer2, so if that path comes up, clients get real GPU
+      buffers too, not just the shell. Reference for the Mali+hybris patches
+      someone else has already needed: github.com/ravindu644/Droidspaces-Mali
+      (Mali through libhybris with Mesa Zink on top, 23 libhybris patches).
 
 (h) Smaller: Firefox does not quite fill the screen; GTK's blue touch droplets;
     the PIN has no rate limiting (SECURITY.md); the shell runs as root; Qt

@@ -150,6 +150,15 @@ Create directories as stages need them — don't scaffold empty trees up front.
   `/var/lib/lumen/app-config`, the theme in `/var/lib/lumen/theme`. Open: **ofonod crashes** inside
   libgbinder's radio plugin and comes back without the SIM ("Querying PIN authentication state
   failed") -- re-seating the SIM is the only cure found. DECISIONS 061.
+- **2026-10-30:** the sluggishness is measured, not guessed (DECISIONS 065). Two causes:
+  `vendor.usb-gadget-hal` had been SIGABRT-looping every 5 s since boot, with **31,662 coredumps /
+  4.1 GB** written by systemd-coredump (fixed by shadowing its rc in `lumen-android-prepare`, with a
+  256 MB coredump cap as a guard); and the graphics path costs **30+ ms of llvmpipe rasterisation per
+  frame**, giving 17-30 fps under interaction. The cores are fine (sched_pixel, all clusters near
+  their ceiling, no throttling) and the GPU is powered off and unused. **DECISIONS 034's "60 fps" was
+  wrong** -- that counter ticks even with the screen locked. `scripts/lumen-perf-triage` collects the
+  whole picture in one pass. `CONFIG_USER_NS=y` is in the kernel and verified KMI-clean (0 of 15,780
+  CRCs changed, DECISIONS 064); the image is packed but **not yet flashed**.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1

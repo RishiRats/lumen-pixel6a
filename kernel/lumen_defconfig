@@ -91,3 +91,26 @@ CONFIG_BT_HCIVHCI=m
 # hotplug events -> mdev in the initramfs (mer: path must default empty)
 CONFIG_UEVENT_HELPER=y
 CONFIG_UEVENT_HELPER_PATH=""
+
+# --- User namespaces: Flatpak, and a browser with its sandbox on (DECISIONS 063) ---
+# bwrap (bubblewrap) cannot create a namespace without this, and Flatpak *is*
+# bubblewrap while WebKit sandboxes every web process with it -- so the whole
+# app strategy in CLAUDE.md (Flatpak from Flathub) and GNOME Web both die with
+# "Creating new namespace failed: Invalid argument". `unshare --user
+# --map-root-user true` returning EINVAL on the device is the one-line check.
+#
+# Not on the KMI-POISON list above: every USER_NS #ifdef in the exported headers
+# guards inline helpers and prototypes (cred.h current_user_ns, uidgid.h
+# make_kuid/from_kuid, seq_file.h seq_user_ns, projid.h), not a struct layout --
+# nothing in task_struct, cred or nsproxy moves. It adds exported symbols rather
+# than changing existing CRCs. Verified by diffing Module.symvers against the
+# previous build (see kernel/README.md).
+#
+# NOTE on pid namespaces: USER_NS is about uid/gid mapping only. We still must
+# NOT give the Android container a private PID namespace -- mali_kbase's
+# per-UID GPU metrics NULL-deref the kernel there (DECISIONS 022).
+#
+# (Keep the CONFIG_ prefix out of these comments: Kleaf's fragment checker
+# matches the token anywhere in the file and compares the comment line against
+# the real setting, so a comment naming it fails the build.)
+CONFIG_USER_NS=y
