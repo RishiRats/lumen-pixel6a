@@ -17,3 +17,6 @@ out/
 lumen-backups/
 *.img.sha256
 .claude/worktrees/
+
+# Local assistant settings (may contain machine-specific paths)
+.claude/
