@@ -1,0 +1,95 @@
+# Graft the hybris layer onto NetHunter Pro's arm64 rootfs (DECISIONS 068).
+#
+# Upstream's rootfs.yaml ends in `action: pack`, so we cannot append to it with
+# `action: recipe` -- it would pack before our actions ran. Instead this is a
+# second pass: unpack their tarball, add the Droidian snapshot archive, install
+# the HAL clients, lay down Lumen's device overlay, repack.
+#
+# Everything this recipe reads must live beside it, because debos only exposes
+# the recipe's own directory to the build VM. scripts/make-nethunter-rootfs.sh
+# stages that directory; don't run debos against the git tree directly.
+#
+#   debos -t rootfs:<kali tarball> -t out:<result> bluejay-hybris.yaml
+{{- $rootfs := or .rootfs "rootfs-rolling-arm64.tar.xz" -}}
+{{- $out := or .out "nethunter-bluejay-arm64.tar.xz" -}}
+{{- $hostname := or .hostname "nethunter" }}
+
+architecture: arm64
+
+actions:
+  - action: unpack
+    description: Kali NetHunter Pro arm64 rootfs
+    file: {{ $rootfs }}
+
+  - action: overlay
+    description: Droidian archive keyring
+    source: keyrings/
+    destination: /usr/share/keyrings/
+
+  - action: overlay
+    description: Droidian snapshot source and hybris-only pinning
+    source: apt/
+    destination: /etc/apt/
+
+  - action: run
+    chroot: true
+    description: Refresh apt with the Droidian archive
+    command: apt-get update
+
+  # Only packages that are built against Android HALs and have no Kali
+  # equivalent. Anything Kali can supply, Kali supplies -- see
+  # apt/preferences.d/80-droidian-hybris for why each group is pinned.
+  - action: apt
+    recommends: false
+    description: hybris layer, Android container, droid audio and telephony
+    packages:
+      # libhybris and the binder stack
+      - libhybris
+      - libhybris-utils
+      - libgbinder
+      - libgbinder-tools
+      - libgbinder-radio
+      - libglibutil
+      - libandroid-properties1
+      - libdroidian-workarounds
+      # device adaptation + Android base layout
+      - adaptation-hybris-common
+      - adaptation-hybris-api33
+      - adaptation-hybris-api33-phone
+      - adaptation-hybris-phone
+      - android-base-files
+      - android-base-passwd
+      - parse-android-dynparts
+      - udev-config-hybris
+      - droidian-quirks-hybris-gl
+      # the Android container
+      - lxc-android
+      # droid audio (DECISIONS 048/049 patch on top of this)
+      - pulseaudio
+      - pulseaudio-utils
+      - pulseaudio-config-droid
+      - pulseaudio-modules-droid-modern
+      - pulseaudio-modules-droid-hidl
+      - pulseaudio-module-bluetooth
+      - gstreamer1.0-droid
+      # telephony (DECISIONS 055-059)
+      - ofono
+      - ofono-binder-plugin
+      - ofono-configs-binder-common
+      - ofono-scripts
+      # sensors
+      - libsensorfw-qt6-hybris
+
+  - action: overlay
+    description: Lumen device overlay (USB NCM, android-prepare, lxc@android stub)
+    source: overlay/
+    destination: /
+
+  - action: run
+    chroot: true
+    description: Wire up bluejay
+    script: scripts/setup-bluejay.sh {{ $hostname }}
+
+  - action: pack
+    file: {{ $out }}
+    compression: xz

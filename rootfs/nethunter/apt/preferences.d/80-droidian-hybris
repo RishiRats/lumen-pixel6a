@@ -1,0 +1,47 @@
+# Droidian supplies the hybris layer ONLY. Kali supplies everything else.
+#
+# Droidian's own 10-droidian pins "Package: *" from o=Droidian at 1002, which
+# would bury Kali's archive entirely and leave us with Droidian-with-Kali-tools
+# instead of NetHunter Pro. So: default Droidian to below Kali, then raise the
+# specific stack that has to come from Droidian because it is built against
+# Android HALs and has no Kali equivalent.
+Package: *
+Pin: release o=Droidian
+Pin-Priority: 100
+
+# libhybris and the binder/HAL client stack.
+Package: libhybris* libgbinder* libglibutil* libandroid-properties* libdroid-* libdroidian-workarounds
+Pin: release o=Droidian
+Pin-Priority: 1002
+
+# Device adaptation (API 33 = what Droidian's newest adaptation targets; our
+# Halium/vendor is API 36, see rootfs/README.md) and the Android base layout.
+Package: adaptation-hybris-* adaptation-android-* android-base-* android-system-gsi-* parse-android-dynparts udev-config-hybris droidian-quirks-hybris-gl droidian-archive-keyring
+Pin: release o=Droidian
+Pin-Priority: 1002
+
+# The Android container.
+Package: lxc-android
+Pin: release o=Droidian
+Pin-Priority: 1002
+
+# Audio. Kali ships PulseAudio 17.0; Droidian pins 14.2 because module-droid is
+# ABI-locked to the PulseAudio server it was built against, and a PA 14.2 module
+# will not load into a PA 17 server. Droid audio has no PipeWire equivalent, so
+# the whole PulseAudio stack comes from Droidian and pipewire-pulse must stay
+# off (see scripts/setup-bluejay.sh). DECISIONS 048/049 are our patches on top.
+Package: pulseaudio pulseaudio-* gstreamer1.0-droid
+Pin: release o=Droidian
+Pin-Priority: 1002
+
+# Telephony. Same shape as audio: Kali ships oFono 2.19, ofono-binder-plugin is
+# built to oFono 1.29's plugin ABI, so oFono comes from Droidian too.
+# DECISIONS 055-059 are the working chain.
+Package: ofono ofono-* libofonobinderpluginext
+Pin: release o=Droidian
+Pin-Priority: 1002
+
+# Sensors.
+Package: libsensorfw-*
+Pin: release o=Droidian
+Pin-Priority: 1002

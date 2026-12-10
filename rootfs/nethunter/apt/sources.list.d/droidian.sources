@@ -1,0 +1,20 @@
+# Droidian's hybris layer, pinned to the snapshot Lumen was built against.
+#
+# Droidian's own images use the URI "droidian+http://releases.droidian.org/",
+# which needs apt-transport-droidian -- an aarch64 ELF apt method that rewrites
+# requests into /snapshots/<Acquire::Droidian::Version>/. We can't bootstrap
+# that from a Kali rootfs (the package lives in the repo it is needed to reach),
+# and plain paths at the archive root return 403. Addressing the snapshot
+# directly needs no transport and pins the version explicitly, which is what
+# CLAUDE.md asks for anyway.
+#
+# Verified 2026-11-03:
+#   http://releases.droidian.org/snapshots/101.20251130/dists/rolling/InRelease
+#   -> HTTP 200, Origin: Droidian, Suite: rolling, Components: main contrib non-free
+# HTTPS is NOT served on this host (port 443 closed); the InRelease signature is
+# what we trust, not the transport.
+Types: deb
+URIs: http://releases.droidian.org/snapshots/101.20251130/
+Suites: rolling
+Components: main
+Signed-By: /usr/share/keyrings/droidian.gpg

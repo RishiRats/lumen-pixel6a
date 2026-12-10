@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Enter the Kali NetHunter Pro userland in a chroot on the phone.
+#
+# Why a chroot and not the base system: libhybris-common1 depends on
+# libc6 (>> 2.41), libc6 (<< 2.42) -- a deliberate, hand-written lock, because
+# libhybris reaches into glibc's pthread TLS internals. Every Kali branch ships
+# glibc 2.43, so Kali CANNOT be the base system without porting libhybris
+# (DECISIONS 070). Inside a chroot Kali brings its own glibc and the hybris
+# layer on the outside keeps the one it needs.
+#
+# The network namespace is shared with the host on purpose: the point of the
+# tooling is to see the phone's real interfaces.
+#
+#   lumen-kali                  # interactive shell
+#   lumen-kali nmap --version   # run one command
+set -euo pipefail
+
+ROOT=${LUMEN_KALI_ROOT:-/userdata/kali-rootfs}
+[[ $EUID -eq 0 ]] || { echo "error: must run as root" >&2; exit 1; }
+[[ -d $ROOT ]] || { echo "error: no Kali rootfs at $ROOT" >&2; exit 1; }
+[[ -x $ROOT/bin/bash ]] || { echo "error: $ROOT does not look like a rootfs" >&2; exit 1; }
+
+mounted=()
+# shellcheck disable=SC2329  # invoked via trap below
+cleanup() {
+    # Unmount deepest-first, recursively: /dev and /run are rbind mounts with
+    # submounts (binderfs, pts, shm, ...), so a plain umount leaves them behind.
+    for ((i=${#mounted[@]}-1; i>=0; i--)); do
+        umount -R "${mounted[i]}" 2>/dev/null \
+            || umount -R -l "${mounted[i]}" 2>/dev/null || true
+    done
+}
+trap cleanup EXIT INT TERM
+
+bind() {
+    local src=$1 dst=$ROOT$2 type=${3:-bind}
+    mkdir -p "$dst"
+    if mountpoint -q "$dst"; then return 0; fi
+    case $type in
+        bind) mount --rbind "$src" "$dst" && mount --make-rslave "$dst" ;;
+        *)    mount -t "$type" "$type" "$dst" ;;
+    esac
+    mounted+=("$dst")
+}
+
+bind /proc /proc proc
+bind /sys  /sys  sysfs
+bind /dev  /dev
+bind /run  /run
+
+# DNS. /etc/resolv.conf on the host is systemd-resolved's stub pointing at
+# 127.0.0.53, which is not useful inside a chroot, so prefer the file that
+# carries the real upstream nameservers.
+for rc in /run/systemd/resolve/resolv.conf /etc/resolv.conf; do
+    # A usable file has a nameserver that is not resolved's local stub.
+    if [[ -r $rc ]] && grep -E '^nameserver' "$rc" 2>/dev/null \
+         | grep -qv '127.0.0.53'; then
+        cp -L "$rc" "$ROOT/etc/resolv.conf" 2>/dev/null && break
+    fi
+done
+# Fall back to whatever the host has if nothing above matched.
+[[ -s $ROOT/etc/resolv.conf ]] || cp -L /etc/resolv.conf "$ROOT/etc/resolv.conf" 2>/dev/null || true
+
+# Deliberately NOT exec: exec would replace this shell and the EXIT trap would
+# never run, leaking the bind mounts above on every single invocation.
+rc=0
+if [[ $# -eq 0 ]]; then
+    chroot "$ROOT" /bin/bash --login || rc=$?
+else
+    chroot "$ROOT" /bin/bash --login -c 'exec "$@"' _ "$@" || rc=$?
+fi
+exit "$rc"

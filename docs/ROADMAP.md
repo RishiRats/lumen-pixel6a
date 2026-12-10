@@ -27,7 +27,8 @@ got us there: multi-pass vendor-module loading in the initrd, and placing the An
 (`lxc@android`) still fails — that is Stage 2's first job.
 
 ## Stage 2 — A usable phone
-- Phoc + stock Phosh running **as a temporary bring-up shell** (validates hardware independently of our shell).
+- Phoc + Phosh running as the shell. **No longer temporary:** DECISIONS 068 makes Phosh the
+  permanent UI, as NetHunter Pro ships it.
 - Display, touch, brightness, rotation.
 - Wi-Fi, mobile data, calls, SMS, audio (speaker, earpiece, mic).
 - Suspend/resume and battery reporting.
@@ -64,7 +65,13 @@ reporting work; the shell is the session and survives a reboot. Still open, wors
 
 **Exit:** daily-app gap list from Stage 0 re-checked; messaging works across bridged networks with notifications.
 
-## Stage 5 — Custom tile-UI shell
+## Stage 5 — Custom tile-UI shell — ❌ RETIRED 2026-11-03 (DECISIONS 068)
+*Superseded by Stage 7. The shell was built and did run as the phone's session
+(5a-5c plus most of 5d/5e landed; see DECISIONS 030-033, 060, 061), but the
+project pivoted to NetHunter Pro and Phosh replaces it. The code stays in
+`shell/` and in git history. The plan below is kept as the record of what was
+built, and as the starting point if the tile UI is ever revived.*
+
 The largest stage in the project. Develop nested on the laptop first; move to the phone at each milestone. Each sub-stage is shippable.
 
 **5a — Compositor core**
@@ -105,10 +112,49 @@ The largest stage in the project. Develop nested on the laptop first; move to th
 - Optional Android compatibility (off by default) — only after a recorded decision.
 - Mainline experiments on individual subsystems (display, USB) as side projects.
 
+## Stage 7 — NetHunter Pro for bluejay (current)
+> **Reshaped 2026-11-04 by DECISIONS 070:** Kali cannot be the base system (libhybris is pinned to
+> glibc 2.41, every Kali branch ships 2.43). Kali's userland runs in a chroot instead, and 7b/7c
+> below no longer apply as written -- there is no new base image to boot. Phosh remains wanted but
+> phoc stalls before creating its Wayland socket; the tile shell is still the working session.
+Kali rolling + Phosh + the NetHunter tool set on our existing boot chain
+(DECISIONS 068; pipeline and ABI notes in `rootfs/nethunter/README.md`).
+There is no upstream image for the 6a -- NetHunter Pro is a mainline-Linux
+distro -- so we reuse upstream's device-independent rootfs variant and graft
+the hybris layer on.
+
+**7a — Build the image**
+- `scripts/make-nethunter-rootfs.sh`: upstream Kali arm64 rootfs -> hybris
+  graft -> flashable `rootfs.img`. Stages 1 and 2 need `/dev/kvm`.
+- Settle the two ABI conflicts at apt-solve time: PulseAudio 17.0 (Kali) vs
+  14.2 (Droidian, `module-droid` is ABI-locked), and oFono 2.19 vs 1.29
+  (binder plugin ABI). First attempt takes both stacks from Droidian; fallback
+  is forward-porting DECISIONS 048/049.
+
+**7b — Boot it**
+- Flash as userdata (`scripts/make-userdata.sh`), keep
+  `~/lumen-work/userdata/userdata-sparse.img` as the way back to Lumen.
+- Phosh reaches the display; touch, keyboard, lock screen.
+
+**7c — Re-verify the hardware we already had**
+- Audio (speaker, mic), calls on the owner's SIM, Bluetooth, Wi-Fi, sensors.
+  Everything in DECISIONS 046-061 has to be re-proven on the new userland.
+
+**7d — Make it an actual pentest phone**
+- The 6a's `bcmdhd4389` advertises monitor mode but does not deliver it: a
+  `mon0` interface comes up as `type managed`, tcpdump sees Ethernet framing
+  rather than radiotap, and it captures 0 packets (measured, DECISIONS 071).
+  FullMAC firmware, no raw-frame path. So: USB-C OTG host mode plus
+  `rtl88xxau`-class drivers in our kernel, and an external adapter. This, not
+  the distro swap, is what makes the tooling useful.
+
+**Exit:** phone boots NetHunter Pro, makes a call, and runs the Kali tooling
+against an external Wi-Fi adapter in monitor mode.
+
 ---
 
 ## Time expectations
-Solo developer with a full-time job: stages 1–2 likely take weeks to a couple of months of evenings and weekends. Stage 5 (full custom shell) is the biggest job in the project — expect it to take longer than all kernel/Halium work combined. Stages 3–4 can run in parallel with Stage 5 since the shell is developed nested on the laptop. Treat estimates loosely and update this file with actuals.
+Solo developer with a full-time job: stages 1–2 likely take weeks to a couple of months of evenings and weekends. Stage 5 (full custom shell) was the biggest job and is now retired; Stage 7's cost is concentrated in re-proving audio and telephony against Kali's library versions, and in the kernel work for an external Wi-Fi adapter. Treat estimates loosely and update this file with actuals.
 
 ## External constraint
 Google security updates for the 6a are believed to end around mid-2027 (verify). After that the vendor kernel won't receive upstream security patches; plan the security story around this date.

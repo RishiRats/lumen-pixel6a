@@ -2156,3 +2156,216 @@ Zink is the fallback and does not need the hwcomposer at all.
 Android library path to `/vendor/lib64:/system/lib64` with no `/android`
 prefix, and the blob's libc++ then goes missing with
 `cannot locate symbol _ZNSt3__113__hash_memoryEPKvm`.
+
+### 068 — Lumen becomes NetHunter Pro for bluejay: Kali userland, Phosh, our boot chain (2026-11-03)
+**Decision:** Replace the Droidian/Debian-trixie userland with **Kali rolling arm64 + Phosh +
+the NetHunter tool set**, and retire the custom Qt/QML tile shell. The kernel, the Halium initrd,
+the LXC Android container and every HAL fix we made (Trusty load order, AoC audio, RIL/ofono
+telephony, NCM USB networking) stay exactly as they are. Maintainer's call, made with the costs
+below on the table.
+
+**What this is not:** there is no NetHunter Pro image for the 6a, and there cannot easily be one.
+NetHunter Pro is a **mainline-Linux** distribution — Kali's own description is "Pure Kali Linux for
+Mainline devices like PinePhone/Pro and QCOM Devices", and all eight supported devices (PinePhone,
+PinePhone Pro, Poco F1, OnePlus 6/6T, Nothing Phone 1, Mi MIX 2S, SHIFT6mq) are mainline ports with
+real DRM/KMS. The 6a is Tensor `gs101` with no usable mainline support, and DECISIONS 001 put a
+mainline port out of scope. So this is "NetHunter Pro's userland on Lumen's Halium boot chain",
+assembled by us, not an upstream image we flash.
+
+**Why it is feasible at all:** NetHunter Pro's build scripts
+(`gitlab.com/kalilinux/nethunter/build-scripts/kali-nethunter-pro`, debos recipes forked from
+Mobian) expose a **device-independent rootfs variant**: `build.sh -v rootfs -a arm64` runs
+`rootfs.yaml`, which ends in `action: pack` and emits `rootfs-rolling-arm64.tar.xz`. Their
+`image.yaml` is the part we throw away — it only does partitioning and installs a mainline kernel.
+That split means we reuse their package set verbatim and graft our own device adaptation on top,
+per CLAUDE.md's reuse-first rule. Upstream pinned at commit `82b0e38`.
+
+**Precedent for the graft:** upstream already blends two archives — Kali rolling plus **Mobian**
+(`mobian-base`, `mobian-phosh`, and `scripts/setup-apt.sh` pins `alsa-ucm-conf`, `libqrtr1`,
+`qrtr-tools`, `protection-domain-mapper` to Mobian at priority 700 over Kali's 600). We need the
+same pattern for a third archive, `releases.droidian.org`, to supply the hybris layer: libhybris,
+libgbinder, lxc-android, `ofono-binder-plugin`, bluebinder, `adaptation-hybris-api33`.
+
+**Known costs, accepted:**
+- **The tile shell is retired.** Stage 5's lock screen, status bar, keyboard, tiles, power menu and
+  session logic (DECISIONS 030-033, 060, 061) stop shipping. Phosh replaces them, which is what
+  NetHunter Pro actually looks like. The code stays in `shell/` and in git history.
+- **Audio must be rebuilt.** Our two `pulseaudio-modules-droid` patches (DECISIONS 048, 049) are
+  against upstream 14.2.103. PulseAudio modules are ABI-locked to their server version, and Kali
+  rolling tracks Debian testing, so the patches must be forward-ported against whatever PA version
+  Kali ships — and if Kali defaults to PipeWire, PulseAudio has to be forced, because droid audio
+  via hybris has no PipeWire equivalent.
+- **ABI skew generally.** Droidian 101 is built for Debian trixie; Kali rolling is not trixie.
+  Expect to re-debug anything linking glibc/glib/libpulse, i.e. the modem and audio paths we just
+  got working.
+- **Mobian vs Droidian overlap.** Both are Debian mobile derivatives shipping Phosh tweaks; the
+  pinning has to keep Mobian's mainline-oriented bits (`qrtr-tools`, `alsa-ucm-conf`) from
+  displacing the hybris equivalents.
+
+**The capability caveat, independent of distro:** the 6a is a weak NetHunter host. Wi-Fi is
+`bcmdhd4389` (Broadcom BCM4389, Android vendor driver) — no monitor mode, no packet injection, and
+nexmon does not cover the 4389 generation. The NetHunter answer is an external USB-C adapter, which
+needs OTG host mode plus `rtl88xxau`-class drivers in our kernel. That work is identical under
+either userland and is the real gate on this being a pentest phone, not the distro swap.
+
+**Alternatives considered:** (a) Kali tools in a systemd-nspawn/distrobox container on top of
+Lumen — an evening's work, zero risk to calls/audio, keeps the tile shell, but not NetHunter Pro;
+(b) Kali rootfs keeping our tile shell — same rootfs risk, keeps Stage 5, but diverges from
+NetHunter Pro's UX; (c) mainlining gs101 — the only route to real NetHunter Pro, rejected again
+for the reasons in 001.
+
+**Fallback:** `~/lumen-work/userdata/userdata-sparse.img` is the last known-good Lumen userdata and
+stays flashable. Stock boot lives in `~/lumen-work/factory/`.
+
+### 069 — Deploy by renaming a file, not by flashing userdata (2026-11-03)
+**Decision:** Install NetHunter Pro as a **second rootfs image beside the first** on the existing
+userdata filesystem and switch by renaming, instead of `fastboot flash userdata`. Assemble the
+image **on the phone**, not on the build laptop. `scripts/deploy-nethunter.sh`.
+
+**What we found.** Looking at the live phone (2026-11-03, over the NCM gadget):
+
+    /dev/sda27 on /userdata   ext4 rw   109G, 73G free
+    /dev/loop0 on /                     <- /userdata/rootfs.img  (51.5G file, 11G used)
+    /userdata/android-rootfs.img        437M, the Halium 16 GSI
+
+The running system can see and write the filesystem that holds its own root, because that root is
+just a file on it. So the new userland does not have to replace the old one atomically from
+fastboot -- it can be built next to it and selected by name.
+
+**Why this is better than flashing:**
+- **Nothing is wiped.** `fastboot flash userdata` destroys the working Lumen install. That install
+  is not reproducible from `~/lumen-work/userdata/userdata-sparse.img`: that image is from
+  2026-10-10 and predates the AoC audio work (048/049), the whole modem chain (055-059), the shell
+  install, and `/var/lib/lumen` state. The real fallback is the live image, and this keeps it.
+- **Rollback is two renames**, from a shell on the phone. If the new root does not boot far enough
+  to give one, the initrd's panic rescue serves telnet on 192.168.2.15 (rootfs/README.md);
+  `fastboot boot` of a known-good image is the backstop. The boot chain is untouched either way,
+  because this pivot does not change the kernel or initrd.
+- **It solves the build host's disk problem.** The phone has 73G free; the laptop had ~25G after
+  reclaiming (DECISIONS 068). Assembling on the phone means the laptop only ever holds the
+  compressed tarball, and the image can be sized generously (16G default) rather than squeezed.
+- **The GSI is already there.** `/userdata/android-rootfs.img` is reused in place instead of being
+  transferred again, and copied into the new image for the LXC config's benefit.
+- `scripts/make-userdata.sh` is therefore **not needed** for this deployment path. It stays for
+  flashing a from-scratch image.
+
+**Safety shape:** assembly is non-destructive and refuses to overwrite an existing
+`rootfs-nethunter.img`; the rename is a separate `--switch` run behind a typed confirmation. sudo on
+the phone goes through `ssh -t` so the password is typed by the operator, or `PHONE_SUDO_PASS` for
+unattended runs.
+
+**Alternatives:** (a) `fastboot flash userdata` with the image wrapped by `make-userdata.sh` -- the
+original plan, wipes the fallback and needs the laptop to hold a 12G intermediate; (b) a second
+userdata partition -- there isn't one, and repartitioning a device-unique layout is exactly what
+CLAUDE.md rule 3 forbids; (c) dual-boot via two boot slots -- the initrd hardcodes
+`/userdata/rootfs.img`, so the slot would not select the userland anyway.
+
+### 070 — Kali cannot be the base: libhybris is locked to glibc 2.41 (2026-11-04)
+**Decision:** Supersede DECISIONS 068's "Kali rolling as the base system". Keep **Droidian as the
+base** (it has the glibc libhybris requires) and run **Kali NetHunter Pro's userland in a chroot**
+beside it. The Phosh switch is kept as a goal but is **not achieved** -- see below.
+
+**The blocker, measured not guessed.** Droidian's `libhybris-common1` declares:
+
+    Depends: libc6 (>> 2.41), libc6 (<< 2.42), libgcc-s1 (>= 4.2), libstdc++6 (>= 11)
+
+That is an exact pin to glibc 2.41.x. It is hand-written, not generated: `dpkg-shlibdeps` only ever
+emits lower bounds, so an upper bound is a deliberate statement that the binary is valid against one
+glibc only. libhybris implements a bionic-compatible linker/TLS shim and reads glibc's private
+pthread TLS layout, which is the same area as the open GPU bug in DECISIONS 067 and our
+`0001-never-hand-out-pthread-key-0.patch`. Checked every Kali branch:
+
+| | libc6 |
+|---|---|
+| kali-rolling | 2.43-7 |
+| kali-dev | 2.43-7 |
+| kali-last-snapshot | 2.43-4 |
+| the phone (Droidian 101) | **2.41-12** |
+
+None satisfies `<< 2.42`, and glibc cannot be downgraded under a Kali system without breaking every
+package built against 2.43. Droidian themselves have not moved past 2.41. So a Kali base would mean
+porting libhybris's TLS shim to glibc 2.43 — and libhybris is the foundation of the GPU, the HALs,
+audio and the modem, i.e. everything that currently works. Not a weekend's work, and not something
+to attempt while 067 is open.
+
+Static dependency analysis also flagged the two conflicts 068 predicted (`pulseaudio` 17.0 vs 14.2,
+`ofono` 2.19 vs 1.29), but those are survivable; the glibc pin is not.
+
+**What this means for the plan.** Stage 1 of `scripts/make-nethunter-rootfs.sh` is still exactly
+what we want and it **succeeded**: upstream's device-independent recipe produced
+`rootfs-rolling-arm64.tar.xz` (933 MB, Kali rolling + Phosh + `kali-linux-core` + `nethunter`).
+Its role changes from "the new base system" to "the tooling root". **Stage 2 (the hybris graft) is
+abandoned** -- `rootfs/nethunter/bluejay-hybris.yaml` and the Droidian apt pinning cannot work and
+are kept only as the record of why. Deployment by renaming (DECISIONS 069) is likewise not needed
+for this shape, though the finding about `/userdata` stands and `userdata-sparse.img` is still not a
+real fallback.
+
+**Phosh: not achieved, and honestly characterised.** Droidian ships a complete Phosh 0.49 on the
+device (`phoc` 0.47, `droidian-phosh-phone`, `phosh-mobile-settings`, `phosh-osk-stub`), masked
+since 2026-10-30 when `lumen-shell` became the session. Four faults were found and three fixed:
+1. `ExecStart=capsh --noamb -- -c "exec /usr/bin/phosh-session"` -- **capsh (`libcap2-bin`) is not
+   installed**, so the unit exited before phoc ran.
+2. The unit does a getty-style VT handover (`StandardInput=tty-fail` on `/dev/tty7` with
+   `TTYVHangup` + `TTYVTDisallocate`), which **kills phoc with SIGHUP** before it logs a line
+   (`ExecMainCode=2`/CLD_KILLED). It reads as a silent success.
+3. libseat's builtin backend opens `/dev/tty7` by path; that node is `crw------- root:tty`, so the
+   `droidian` user cannot, and phoc parks at "Waiting for a session to become active". Running as
+   root clears it.
+4. **Unfixed:** with all of the above resolved, phoc initialises the DRM backend on `card0`
+   (2 CRTCs, 6 planes), builds the pixman renderer, prints "Linux dmabuf support unavailable" and
+   then **stalls before creating the Wayland socket**. The `-E` child never runs, no `wayland-0`
+   appears anywhere under `/run`. Reproduced identically from a systemd unit, a transient
+   `systemd-run` unit and by hand; with and without the `libinput` backend; as root and as
+   `droidian`; with `EGL_PLATFORM` present and absent. Note `20-wlroots-hwc-env.conf` forces
+   `EGL_PLATFORM=hwcomposer` and `60-lumen-drm-pixman.conf`'s `UnsetEnvironment=` does **not**
+   reliably cancel an `Environment=` from an earlier drop-in (`systemctl show` still lists it) --
+   worth knowing, but clearing it did not fix the stall.
+
+   Suspects, in order: Droidian's phoc 0.47 is built against
+   `libhybris-hwcomposerwindow`/`libhwc2` and the DRM+pixman path is not one they ship or test;
+   phoc 0.47 against phosh 0.49 is a **version mismatch**; and this DPU needs the framebuffer
+   rewrites from DECISIONS 027 (declare pitch/4 wide, byte-reversed `BA24` fourcc, hibernation off),
+   which `lumen-drm-shim.so` applies to `drmModeAddFB2` but which phoc may never reach.
+   `scripts/.../lumen-phosh.service` on the device records the working invocation; it is installed
+   but **disabled**.
+
+The phone therefore still boots `lumen-shell`, which is active and enabled, with audio, the modem
+and the Android container all up. The tile shell is **un-retired for now** by necessity: it is the
+only working session.
+
+**Alternatives:** (a) port libhybris to glibc 2.43 -- the only route to a true Kali base, deep and
+risky; (b) Kali base with a Droidian chroot for the compositor -- does not work, hybris EGL has to
+be in the compositor's own process; (c) what we did.
+
+### 071 — Monitor mode on bcmdhd4389, measured on device (2026-11-04)
+**Correction first.** DECISIONS 068 and `rootfs/nethunter/README.md` asserted that the 6a's Wi-Fi
+"has no monitor mode" and that "nexmon does not cover the 4389 generation". The first half was
+stated more confidently than the evidence supported. Measured on the device:
+
+    iw phy phy0 info -> Supported interface modes:
+        * IBSS  * managed  * AP  * monitor  * P2P-client  * P2P-GO  * P2P-device
+
+The driver **does advertise monitor**, and `iw phy phy0 interface add mon0 type monitor` **succeeds**
+and the interface comes up.
+
+**But it does not work.** Three measurements, taken with `wlan0` associated (192.168.1.38):
+- `iw dev mon0 info` reports **`type managed`** -- the driver accepted the monitor request and
+  silently created a managed interface.
+- `tcpdump -i mon0` reports **`link-type EN10MB (Ethernet)`**, not `IEEE802_11_RADIO`. A working
+  monitor interface delivers radiotap-encapsulated 802.11 frames; Ethernet framing means raw frames
+  are not reaching userspace.
+- **0 packets captured** over two attempts (6 s and 8 s).
+- `iw dev mon0 set channel 6` fails with `Device or resource busy (-16)`.
+
+This is the textbook Broadcom **FullMAC** pattern: the MAC runs in firmware, nl80211 advertises
+modes the firmware will not actually honour, and no raw-frame path exists. Creating and deleting
+`mon0` was non-destructive -- `wlan0` kept its address and internet throughout.
+
+**One variable left untested:** every measurement above had `wlan0` associated, and a FullMAC chip
+cannot be on two channels at once, which is also why `set channel` returned `-16`. Bringing `wlan0`
+down first could in principle change the result. Not tested, because the phone was in use.
+
+**Conclusion unchanged, reason corrected:** the practical answer for 802.11 work on this device is
+still an **external USB-C adapter** (`rtl88xxau`-class) plus OTG host mode and those drivers in our
+kernel. The blocker is firmware behaviour, not a missing nl80211 mode. The nexmon claim in 068 was
+not verified either way and should be treated as unproven rather than as fact.

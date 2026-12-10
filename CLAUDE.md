@@ -28,10 +28,10 @@ A **lightweight, security-focused Linux phone OS for the Google Pixel 6a** (code
 |---|---|
 | Kernel | Pixel 6a Android vendor kernel (downstream), with Halium-required configs |
 | Hardware bridge | Halium + libhybris (vendor blobs run in a minimal Android container) |
-| Base system | Debian, built with Droidian tooling / device-port template |
-| Shell + compositor | **Full custom tile-UI shell** in Qt 6/QML on **Qt Wayland Compositor**, acting as the Wayland compositor (Mir is the fallback — see DECISIONS 008) |
-| Bring-up shell (temporary) | Stock Phoc + Phosh, used only to validate hardware in Stage 2; replaced by the custom shell in Stage 5 |
-| On-screen keyboard | Qt Virtual Keyboard inside the shell, or Squeekboard if the compositor supports the needed input-method protocols (decide during shell build) |
+| Base system | Debian/**Droidian** (it carries the glibc 2.41 libhybris is pinned to). Kali NetHunter Pro's userland runs in a **chroot** beside it (DECISIONS 070, superseding 068) |
+| Shell + compositor | **Custom Qt/QML tile shell** on Qt Wayland Compositor (DECISIONS 008). Switching to Phosh was attempted and is **not working**: phoc stalls before creating its Wayland socket on the DRM+pixman path (DECISIONS 070) |
+| Pentest tooling | `kali-linux-core`, `nethunter`, `hijacker`, `kalitorify` etc., inside the Kali chroot at `/userdata/kali-rootfs`; entered with `lumen-kali` |
+| On-screen keyboard | Qt Virtual Keyboard inside the tile shell |
 | Updates | OSTree immutable root (atomic, rollback) |
 | Native apps | Flatpak / Flathub, curated for mobile (GTK4/libadwaita, KDE Kirigami) |
 | Web apps | GNOME Web (Epiphany) web apps with isolated profiles; Chromium optional |
@@ -60,6 +60,8 @@ A **lightweight, security-focused Linux phone OS for the Google Pixel 6a** (code
 - **Secrets:** never commit AVB/signing keys, Matrix credentials, or tokens. Keys live outside the repo; reference them by path/env var.
 
 ### Metro-style UI rules
+*Briefly retired by DECISIONS 068; back in force under DECISIONS 070, because
+the tile shell is the only session that actually works on the device.*
 - Follow the design language in `docs/ARCHITECTURE.md` → "Shell design language".
 - **Use the design language, never Microsoft's assets:** no Microsoft icons, wallpapers, sounds, the Windows logo, or Segoe UI. Use **Selawik** (Microsoft's open-source, OFL-licensed Segoe-compatible font) or another open font.
 - **Don't call it "Metro"** in code, UI or marketing (Microsoft dropped the name after a trademark dispute). Internal name: "tile UI".
@@ -159,6 +161,47 @@ Create directories as stages need them — don't scaffold empty trees up front.
   wrong** -- that counter ticks even with the screen locked. `scripts/lumen-perf-triage` collects the
   whole picture in one pass. `CONFIG_USER_NS=y` is in the kernel and verified KMI-clean (0 of 15,780
   CRCs changed, DECISIONS 064); the image is packed but **not yet flashed**.
+- **2026-11-03: the project pivots to NetHunter Pro** (Kali rolling + Phosh) for bluejay, keeping
+  our kernel, Halium initrd, Android container and every HAL fix; the custom tile shell is retired
+  (DECISIONS 068). There is no upstream image for the 6a and there cannot easily be one --
+  NetHunter Pro is a mainline-Linux distro and all eight supported devices are mainline ports -- so
+  we reuse upstream's **device-independent** rootfs variant (`build.sh -v rootfs -a arm64`, debos,
+  pinned at `82b0e38`) and graft the hybris layer on. New: `rootfs/nethunter/` (recipe, apt
+  pinning, keyring, in-chroot setup) and `scripts/make-nethunter-rootfs.sh` (3 stages). Verified:
+  debos+KVM works in rootless podman; the Droidian archive is reachable **only** at
+  `http://releases.droidian.org/snapshots/101.20251130/` (the archive root 403s, HTTPS is closed,
+  and `apt-transport-droidian` can't be bootstrapped from Kali), and our extracted keyring gives a
+  **good signature** on that snapshot's InRelease. **Not yet built.** Deployment will **not** flash: the phone's root is a loop
+  file on a writable `/userdata` (73G free), so the new image is assembled on the phone beside
+  the old one and selected by renaming, keeping the live Lumen install as the rollback
+  (DECISIONS 069, `scripts/deploy-nethunter.sh`). `userdata-sparse.img` is **not** a real
+  fallback -- it predates audio, the modem chain and the shell. Two known ABI
+  conflicts to settle at apt-solve time: Kali ships PulseAudio **17.0** vs Droidian's **14.2**
+  (module-droid is ABI-locked to its server) and oFono **2.19** vs **1.29** (binder plugin ABI) --
+  i.e. audio and telephony, the two things that just started working. First attempt takes both
+  stacks wholesale from Droidian; fallback is forward-porting DECISIONS 048/049. Disk was the
+  blocker and is resolved: ~10 GB of regenerable artifacts reclaimed (kernel build output, the
+  duplicate factory zip, `lumen-work/droidian`, `lumen-rootfs.img`), leaving ~23 GB. Two build-host
+  gotchas worth remembering: debos takes its working dir from `$TMPDIR`/`SCRATCHPAD_DIR` and
+  defaults to `/tmp`, which is a 7.5 GB **tmpfs** here; and SELinux blocks the container from
+  executing the recipe tree until it is relabelled (`chcon -Rt container_file_t`, no root needed).
+- **2026-11-04: the NetHunter Pro pivot hit a hard wall, and settled into a workable shape.**
+  Kali **cannot** be the base system: Droidian's `libhybris-common1` declares
+  `libc6 (>> 2.41), libc6 (<< 2.42)` -- a hand-written exact pin, because libhybris reads glibc's
+  private pthread TLS layout -- while **every** Kali branch ships glibc 2.43 (rolling/dev 2.43-7,
+  last-snapshot 2.43-4) and the phone has 2.41-12. A Kali base would mean porting libhybris's TLS
+  shim, i.e. risking the GPU, HALs, audio and modem, with DECISIONS 067 still open. So: Droidian
+  stays the base and **Kali runs in a chroot** at `/userdata/kali-rootfs`, entered with
+  `lumen-kali` (DECISIONS 070, superseding 068). Stage 1 of the build pipeline succeeded and is
+  still used -- `rootfs-rolling-arm64.tar.xz`, 933 MB, Kali rolling + Phosh + `kali-linux-core` +
+  `nethunter` -- but stage 2's hybris graft is abandoned.
+  **Phosh is not working.** Three faults fixed (capsh/`libcap2-bin` missing; the unit's getty-style
+  VT handover SIGHUPs phoc before it logs; libseat builtin cannot open root-owned `/dev/tty7` as
+  the `droidian` user), but phoc then initialises DRM on `card0` and **stalls before creating the
+  Wayland socket** -- reproduced every way tried. Suspects: Droidian's phoc 0.47 is built for
+  hwcomposer and does not ship a DRM+pixman path, it is version-mismatched against phosh 0.49, and
+  this DPU needs DECISIONS 027's framebuffer rewrites. **The phone still boots `lumen-shell`**
+  (active and enabled), with audio, modem and the Android container up.
 - Update this section as stages complete.
 
 ## 7. Open questions to verify before Stage 1
