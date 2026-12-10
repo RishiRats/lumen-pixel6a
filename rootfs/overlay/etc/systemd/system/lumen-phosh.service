@@ -1,0 +1,47 @@
+[Unit]
+Description=Phosh on DRM/KMS (Lumen's own unit, see docs/DECISIONS.md 070)
+Documentation=https://gitlab.gnome.org/World/Phosh/phosh
+# Droidian's shipped phosh.service could not be made to work here:
+#   * ExecStart=capsh --noamb ... and capsh (libcap2-bin) is not installed
+#   * StandardInput=tty-fail + TTYVHangup on /dev/tty7 kills phoc with SIGHUP
+#     before it logs anything
+#   * 20-wlroots-hwc-env.conf forces EGL_PLATFORM=hwcomposer
+#   * and with all of that neutralised it STILL died in
+#     phosh-session's "exec systemd-cat -t phoc /usr/bin/phoc ..." with
+#     "Failed to create allocator", while the identical phoc command run from a
+#     transient systemd unit initialised DRM + pixman and took card0 cleanly.
+# So run phoc ourselves instead of going through phosh-session.
+Conflicts=lumen-shell.service phosh.service
+After=lumen-android.service systemd-user-sessions.service dbus.socket
+Wants=dbus.socket
+
+[Service]
+Type=simple
+# Proven-good combination (DECISIONS 027 for the renderer and the FB shim):
+# Mali's Android EGL has no EGL_EXT_image_dma_buf_import so wlroots' gles2
+# renderer bails; pixman needs no EGL at all. EGL_PLATFORM must stay unset.
+Environment=LANG=C.UTF-8
+Environment=XDG_CURRENT_DESKTOP=Phosh:GNOME
+Environment=XDG_SESSION_DESKTOP=phosh
+Environment=XDG_SESSION_TYPE=wayland
+Environment=XDG_RUNTIME_DIR=/run/user/0
+Environment=G_RESOURCE_OVERLAYS=/org/gnome/gmobile/devices/display-panels=/var/lib/droidian/phosh-notch
+Environment=WLR_BACKENDS=drm,libinput
+Environment=WLR_RENDERER=pixman
+Environment=WLR_RENDERER_ALLOW_SOFTWARE=1
+Environment=LIBSEAT_BACKEND=builtin
+Environment=LD_PRELOAD=/usr/local/lib/lumen-drm-shim.so
+Environment=LUMEN_DRM_SHIM_QUIET=1
+ExecStartPre=+/bin/sh -c 'mkdir -p /run/user/0 && chmod 700 /run/user/0'
+ExecStart=/usr/bin/phoc -S -C /usr/share/phosh/phoc.ini -E "bash -lc 'exec gnome-session --disable-acceleration-check --session=phosh'"
+# wlroots programs a GAMMA_LUT this DPU applies wrongly in its regamma block
+# and leaves enabled after phoc exits (DECISIONS 027).
+ExecStartPost=+/bin/sh -c 'echo Y > /sys/kernel/debug/dri/0/crtc-0/dqe/force_disabled 2>/dev/null || true'
+StandardInput=null
+StandardOutput=journal
+StandardError=journal
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

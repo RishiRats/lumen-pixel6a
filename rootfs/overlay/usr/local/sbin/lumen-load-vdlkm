@@ -1,0 +1,26 @@
+#!/bin/sh
+CMDLINE=$(cat /proc/cmdline)
+mod_params() {
+    b=$1; a=$(echo "$b" | tr "_" "-"); u=$(echo "$b" | tr "-" "_"); o=""
+    for t in $CMDLINE; do
+        case "$t" in "$b".*=*|"$a".*=*|"$u".*=*) o="$o ${t#*.}";; esac
+    done
+    echo "$o"
+}
+cd /mnt/vdlkm/lib/modules || exit 1
+before=$(wc -l < /proc/modules)
+pass=0
+while [ "$pass" -lt 10 ]; do
+    pass=$((pass + 1)); got=0
+    for mod in $(cat modules.load 2>/dev/null); do
+        f=$(basename "$mod"); case "$f" in \#*) continue;; esac
+        base=${f%.ko}; name=$(echo "$base" | tr "-" "_")
+        # lumen: defer trusty-ipc (see DECISIONS 044)
+        [ "$f" = "trusty-ipc.ko" ] && continue
+        grep -q "^$name " /proc/modules && continue
+        insmod "./$f" $(mod_params "$base") 2>/dev/null && got=$((got + 1))
+    done
+    echo "pass $pass: +$got (total $(wc -l < /proc/modules))"
+    [ "$got" -eq 0 ] && break
+done
+echo "before=$before after=$(wc -l < /proc/modules)"

@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+TAR=/home/droidian/rootfs-rolling-arm64.tar.xz
+ROOT=/userdata/kali-rootfs
+mkdir -p "$ROOT"
+echo "start $(date)"
+tar --numeric-owner -xpJf "$TAR" -C "$ROOT"
+echo "done $(date)"
+du -sh "$ROOT"
